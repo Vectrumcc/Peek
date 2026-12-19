@@ -1,0 +1,9 @@
+web/dist/*
+!web/dist/.gitkeep
+/dist/
+node_modules/
+.superpowers/
+*.db
+*.db-wal
+*.db-shm
+.env
