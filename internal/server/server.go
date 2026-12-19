@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
@@ -15,6 +14,7 @@ import (
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/events"
 	"github.com/johannSo/ai-head/internal/server/mcpgw"
+	"github.com/johannSo/ai-head/internal/server/settings"
 	"github.com/johannSo/ai-head/internal/server/skills"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
@@ -40,22 +40,11 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	d := &deps.Deps{Cfg: cfg, DB: db, Box: crypto.Box{Key: key},
-		Events: events.New(), Activity: activity.New(db)}
-	d.PublicURL = func(r *http.Request) string { return publicURL(cfg, r) }
+		Events: events.New(), Activity: activity.New(db), Settings: settings.New(db)}
+	d.PublicURL = func(r *http.Request) string { return d.Settings.ResolvePublicURL(cfg.PublicURL, r) }
 	m := mcpgw.NewManager(d)
 	gw := mcpgw.NewGateway(d, m)
 	return &Server{Deps: d, MCP: m, Gateway: gw, handler: buildRouter(d, m, gw)}, nil
-}
-
-func publicURL(cfg Config, r *http.Request) string {
-	if cfg.PublicURL != "" {
-		return strings.TrimRight(cfg.PublicURL, "/")
-	}
-	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host
 }
 
 func (s *Server) Handler() http.Handler { return s.handler }

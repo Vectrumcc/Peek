@@ -16,12 +16,13 @@ func getenv(k, def string) string {
 	return def
 }
 
-// ConfigFromEnv reads AIHEAD_ADDR, AIHEAD_DATA, AIHEAD_PUBLIC_URL, AIHEAD_SECRET_KEY.
+// ConfigFromEnv reads AIHEAD_ADDR, AIHEAD_DATA, AIHEAD_PUBLIC_URL, AIHEAD_SECRET_KEY, AIHEAD_BIN_DIR.
 func ConfigFromEnv() Config {
 	return Config{
 		Addr:         getenv("AIHEAD_ADDR", ":8080"),
 		DataDir:      getenv("AIHEAD_DATA", "/data"),
 		PublicURL:    os.Getenv("AIHEAD_PUBLIC_URL"),
 		SecretKeyHex: os.Getenv("AIHEAD_SECRET_KEY"),
+		BinDir:       getenv("AIHEAD_BIN_DIR", "/app/bin"),
 	}
 }

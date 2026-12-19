@@ -10,6 +10,7 @@ import (
 	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/events"
+	"github.com/johannSo/ai-head/internal/server/settings"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
 
@@ -19,7 +20,8 @@ type Config struct {
 	DataDir      string
 	PublicURL    string
 	SecretKeyHex string
-	DistFS       fs.FS // built SPA root (contains index.html); may be nil
+	BinDir       string // dir with aihead-linux-{amd64,arm64} (AIHEAD_BIN_DIR, default /app/bin)
+	DistFS       fs.FS  // built SPA root (contains index.html); may be nil
 }
 
 // Deps is shared by every feature package.
@@ -30,4 +32,5 @@ type Deps struct {
 	PublicURL func(*http.Request) string
 	Events    *events.Hub
 	Activity  *activity.Log
+	Settings  *settings.Store
 }

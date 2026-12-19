@@ -10,10 +10,13 @@ import (
 	"github.com/johannSo/ai-head/internal/server/aiproxy"
 	"github.com/johannSo/ai-head/internal/server/assign"
 	"github.com/johannSo/ai-head/internal/server/auth"
+	"github.com/johannSo/ai-head/internal/server/dashboard"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/devices"
 	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/ai-head/internal/server/install"
 	"github.com/johannSo/ai-head/internal/server/mcpgw"
+	"github.com/johannSo/ai-head/internal/server/settings"
 	"github.com/johannSo/ai-head/internal/server/skills"
 	"github.com/johannSo/ai-head/internal/version"
 )
@@ -30,7 +33,7 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Ha
 		})
 		auth.MountPublic(pub, d)
 		devices.MountPublic(pub, d) // /api/device/code, /api/device/token
-		// Later tasks mount public routes here (e.g. install.Mount(pub, d)).
+		install.Mount(pub, d)       // /install.sh, /dl/*
 	})
 
 	r.Group(func(s chi.Router) {
@@ -43,7 +46,8 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Ha
 		mcpgw.Mount(s, d, mcpMgr)
 		mcpgw.MountClients(s, d, gw)
 		aiproxy.Mount(s, d) // providers, models, keys, usage
-		// Later tasks mount session (UI) routes here (e.g. devices.Mount(s, d)).
+		dashboard.Mount(s, d)
+		settings.Mount(s, d.Settings, d.PublicURL)
 	})
 
 	// Device-bearer (agent) group: bearer aih_dev_ token, no cookie/CSRF.

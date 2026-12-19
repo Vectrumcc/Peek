@@ -1,0 +1,85 @@
+#!/bin/sh
+# ai-head CLI installer. Usage:
+#   curl -fsSL {{.HubURL}}/install.sh | sh -s -- --login [login args]
+set -eu
+
+HUB_URL={{.HubURL | shquote}}
+INSTALL_DIR="${AIHEAD_INSTALL_DIR:-$HOME/.local/bin}"
+CA_FILE="${AIHEAD_CA_FILE:-}"
+LOGIN=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --login)
+      LOGIN=1
+      shift
+      break # everything after --login goes to "aihead login"
+      ;;
+    -h|--help)
+      echo "usage: install.sh [--login [aihead login args...]]"
+      exit 0
+      ;;
+    *)
+      echo "install.sh: unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [ "$(uname -s)" != "Linux" ]; then
+  echo "aihead supports Linux only." >&2
+  exit 1
+fi
+
+case "$(uname -m)" in
+  x86_64|amd64) ARCH=amd64 ;;
+  aarch64|arm64) ARCH=arm64 ;;
+  *)
+    echo "unsupported architecture: $(uname -m)" >&2
+    exit 1
+    ;;
+esac
+
+mkdir -p "$INSTALL_DIR"
+TMP="$(mktemp "$INSTALL_DIR/.aihead.XXXXXX")"
+trap 'rm -f "$TMP"' EXIT INT TERM
+
+URL="$HUB_URL/dl/aihead-linux-$ARCH"
+echo "Downloading $URL"
+if command -v curl >/dev/null 2>&1; then
+  if [ -n "$CA_FILE" ]; then
+    curl -fsSL --cacert "$CA_FILE" -o "$TMP" "$URL"
+  else
+    curl -fsSL -o "$TMP" "$URL"
+  fi
+elif command -v wget >/dev/null 2>&1; then
+  if [ -n "$CA_FILE" ]; then
+    wget -q --ca-certificate="$CA_FILE" -O "$TMP" "$URL"
+  else
+    wget -q -O "$TMP" "$URL"
+  fi
+else
+  echo "need curl or wget" >&2
+  exit 1
+fi
+
+chmod +x "$TMP"
+mv -f "$TMP" "$INSTALL_DIR/aihead" # atomic rename; safe for a running binary
+echo "Installed $INSTALL_DIR/aihead"
+
+case ":$PATH:" in
+  *":$INSTALL_DIR:"*) ;;
+  *) echo "Warning: $INSTALL_DIR is not on your PATH. Add it, e.g.: export PATH=\"$INSTALL_DIR:\$PATH\"" >&2 ;;
+esac
+
+if [ "$LOGIN" -eq 1 ]; then
+  if [ -n "$CA_FILE" ]; then
+    exec "$INSTALL_DIR/aihead" login --server "$HUB_URL" --cacert "$CA_FILE" "$@"
+  fi
+  exec "$INSTALL_DIR/aihead" login --server "$HUB_URL" "$@"
+fi
+
+echo
+echo "Next steps:"
+echo "  aihead login --server $HUB_URL"
+echo "  aihead daemon install   # keep this machine in sync in the background"
