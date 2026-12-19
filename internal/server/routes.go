@@ -1,0 +1,39 @@
+package server
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/johannSo/ai-head/internal/server/auth"
+	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/ai-head/internal/version"
+)
+
+// Layout: feature packages import only internal/server/deps (never package
+// server) and expose Mount(r chi.Router, d *deps.Deps). server imports them
+// and decides which router group each is mounted on.
+func buildRouter(d *deps.Deps) http.Handler {
+	r := chi.NewRouter()
+
+	r.Group(func(pub chi.Router) {
+		pub.Get("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+			httpx.JSON(w, 200, map[string]string{"version": version.Version})
+		})
+		auth.MountPublic(pub, d)
+		// Later tasks mount public routes here (e.g. install.Mount(pub, d)).
+	})
+
+	r.Group(func(s chi.Router) {
+		s.Use(auth.RequireSession(d), auth.CSRF)
+		auth.MountSession(s, d)
+		// Later tasks mount session (UI) routes here (e.g. devices.Mount(s, d)).
+	})
+
+	// Device-bearer (agent), gateway (/mcp) and AI-proxy (/v1) groups are added
+	// by later tasks with their own auth middleware.
+
+	r.NotFound(spaHandler(d.Cfg.DistFS))
+	return r
+}

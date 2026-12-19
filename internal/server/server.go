@@ -1,0 +1,71 @@
+// Package server wires config, storage and routes into an http.Server.
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/johannSo/ai-head/internal/server/crypto"
+	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/ai-head/internal/server/store"
+)
+
+type Server struct {
+	*deps.Deps
+	handler http.Handler
+}
+
+// New opens the store, loads the secret key and builds the router.
+func New(cfg Config) (*Server, error) {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return nil, err
+	}
+	key, err := crypto.LoadOrCreateKey(cfg.DataDir, cfg.SecretKeyHex)
+	if err != nil {
+		return nil, err
+	}
+	db, err := store.Open(filepath.Join(cfg.DataDir, "aihead.db"))
+	if err != nil {
+		return nil, err
+	}
+	d := &deps.Deps{Cfg: cfg, DB: db, Box: crypto.Box{Key: key}}
+	d.PublicURL = func(r *http.Request) string { return publicURL(cfg, r) }
+	return &Server{Deps: d, handler: buildRouter(d)}, nil
+}
+
+func publicURL(cfg Config, r *http.Request) string {
+	if cfg.PublicURL != "" {
+		return strings.TrimRight(cfg.PublicURL, "/")
+	}
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+func (s *Server) Handler() http.Handler { return s.handler }
+
+// Run serves until ctx is cancelled, then shuts down gracefully and closes the DB.
+func (s *Server) Run(ctx context.Context) error {
+	srv := &http.Server{Addr: s.Cfg.Addr, Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	defer s.DB.SQL.Close()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
