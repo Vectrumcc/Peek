@@ -14,6 +14,7 @@ import (
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/events"
+	"github.com/johannSo/ai-head/internal/server/skills"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
 
@@ -63,7 +64,9 @@ func (s *Server) Run(ctx context.Context) error {
 	pctx, stopPrune := context.WithCancel(ctx)
 	pruned := make(chan struct{})
 	go func() { defer close(pruned); s.Activity.RunPruner(pctx) }()
-	defer func() { stopPrune(); <-pruned }()
+	refreshed := make(chan struct{})
+	go func() { defer close(refreshed); skills.NewRefresher(s.Deps).Run(pctx) }()
+	defer func() { stopPrune(); <-pruned; <-refreshed }()
 	select {
 	case err := <-errc:
 		return err

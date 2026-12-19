@@ -20,6 +20,7 @@ var (
 	ErrNotFound = errors.New("skill not found")
 	ErrExists   = errors.New("skill name already exists")
 	ErrReadOnly = errors.New("git skills are read-only")
+	ErrNotGit   = errors.New("skill is not a git skill")
 )
 
 // InvalidError marks a client mistake (maps to HTTP 400).
@@ -137,6 +138,9 @@ func (s *Service) List(ctx context.Context) ([]*Skill, error) {
 type CreateParams struct {
 	Name, SourceType       string
 	GitURL, GitRef, GitSub string
+	// LenientName skips the SKILL.md name == skill name check (git imports
+	// may fall back to the folder name); SKILL.md must still exist.
+	LenientName bool
 }
 
 // Create inserts a skill row and saves its first version. Name must be a
@@ -145,7 +149,11 @@ func (s *Service) Create(ctx context.Context, p CreateParams, files map[string]F
 	if !ValidName(p.Name) {
 		return nil, InvalidError("invalid skill name")
 	}
-	if err := checkSkillMD(files, p.Name); err != nil {
+	if p.LenientName {
+		if _, ok := files["SKILL.md"]; !ok {
+			return nil, InvalidError("SKILL.md is required at the root")
+		}
+	} else if err := checkSkillMD(files, p.Name); err != nil {
 		return nil, err
 	}
 	id := store.NewID()

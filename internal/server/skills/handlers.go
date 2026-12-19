@@ -24,11 +24,13 @@ type handler struct {
 }
 
 // Mount registers the skill routes; mount behind RequireSession + CSRF.
-// Task 6 adds the git routes next to these.
 func Mount(r chi.Router, d *deps.Deps) *Service {
 	h := handler{d: d, s: NewService(d)}
 	r.Get("/api/skills", h.list)
 	r.Post("/api/skills", h.create)
+	r.Post("/api/skills/git/scan", h.gitScan)
+	r.Post("/api/skills/git/import", h.gitImport)
+	r.Post("/api/skills/{id}/refresh", h.refresh)
 	r.Get("/api/skills/{id}", h.get)
 	r.Patch("/api/skills/{id}", h.patch)
 	r.Delete("/api/skills/{id}", h.delete)
@@ -47,7 +49,14 @@ func (h handler) fail(w http.ResponseWriter, err error) {
 		httpx.Error(w, 409, "a skill with this name already exists")
 	case errors.Is(err, ErrReadOnly):
 		httpx.Error(w, 409, "git skills are read-only")
+	case errors.Is(err, ErrNotGit):
+		httpx.Error(w, 409, "skill is not a git skill")
 	default:
+		var ge GitError
+		if errors.As(err, &ge) {
+			httpx.Error(w, 502, ge.Error())
+			return
+		}
 		var inv InvalidError
 		if errors.As(err, &inv) {
 			httpx.Error(w, 400, inv.Error())
@@ -339,4 +348,47 @@ func (h handler) versions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, 200, out)
+}
+
+type gitSource struct {
+	URL   string   `json:"url"`
+	Ref   string   `json:"ref"`
+	Paths []string `json:"paths"`
+}
+
+func (h handler) gitScan(w http.ResponseWriter, r *http.Request) {
+	var b gitSource
+	if err := httpx.Decode(r, &b); err != nil {
+		httpx.Error(w, 400, "invalid request body")
+		return
+	}
+	found, err := Scan(r.Context(), b.URL, b.Ref)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, map[string]any{"skills": found})
+}
+
+func (h handler) gitImport(w http.ResponseWriter, r *http.Request) {
+	var b gitSource
+	if err := httpx.Decode(r, &b); err != nil {
+		httpx.Error(w, 400, "invalid request body")
+		return
+	}
+	created, skipped, err := h.s.ImportGit(r.Context(), b.URL, b.Ref, b.Paths)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, map[string]any{"created": created, "skipped": skipped})
+}
+
+func (h handler) refresh(w http.ResponseWriter, r *http.Request) {
+	sk, err := h.s.RefreshSkill(r.Context(), chi.URLParam(r, "id"))
+	if err != nil { // a clone failure is a 502; lastError is stored on the skill
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, sk)
 }
