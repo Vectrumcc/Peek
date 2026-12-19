@@ -1,0 +1,36 @@
+package cmd
+
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/johannSo/ai-head/internal/cli/login"
+)
+
+func addLoginFlags(c *cobra.Command, o *login.Options) {
+	f := c.Flags()
+	f.StringVar(&o.Server, "server", "", "hub URL (default: current config)")
+	f.StringVar(&o.Name, "name", "", "device name hint shown on the approval screen (default: hostname)")
+	f.StringVar(&o.CAFile, "cacert", "", "PEM file with a custom CA for the hub")
+	f.BoolVar(&o.NoDaemon, "no-daemon", false, "do not install the background sync daemon")
+}
+
+func runLogin(c *cobra.Command, o login.Options, d Deps) error {
+	return login.Run(c.Context(), o, login.Deps{
+		Out:         c.OutOrStdout(),
+		Detect:      d.Detect,
+		PostLogin:   d.PostLogin,
+		OpenBrowser: login.OpenBrowser,
+	})
+}
+
+func newLoginCmd(d Deps) *cobra.Command {
+	var o login.Options
+	c := &cobra.Command{
+		Use:   "login",
+		Short: "Link this machine to an ai-head hub",
+		Args:  cobra.NoArgs,
+		RunE:  func(c *cobra.Command, _ []string) error { return runLogin(c, o, d) },
+	}
+	addLoginFlags(c, &o)
+	return c
+}
