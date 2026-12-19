@@ -1,0 +1,232 @@
+package harness
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/johannSo/ai-head/internal/protocol"
+)
+
+// openCode manages OpenCode v2. Config is JSONC edited with hujson patches;
+// MCP servers live under mcp.servers.<name>, the AI proxy under
+// providers.{anthropic,openai}.settings.{baseURL,apiKey} (keys verified
+// against the v2 schema and the opencode 2.6.3 binary).
+type openCode struct{ env Env }
+
+// NewOpenCode returns the OpenCode adapter.
+func NewOpenCode(env Env) Adapter { return &openCode{env: env} }
+
+const openCodeSchema = "https://opencode.ai/config.json"
+
+// openCodeProxyProviders are the built-in providers pointed at the hub.
+var openCodeProxyProviders = []string{"anthropic", "openai"}
+
+func (o *openCode) ID() protocol.Harness { return protocol.OpenCode }
+
+func (o *openCode) dir() string { return filepath.Join(o.env.Home, ".config", "opencode") }
+
+func (o *openCode) Detect() bool { return o.env.onPath("opencode") || dirExists(o.dir()) }
+
+func (o *openCode) SkillsDir() string { return filepath.Join(o.dir(), "skills") }
+
+// configFile is opencode.jsonc if it exists, else opencode.json.
+func (o *openCode) configFile() string {
+	jsonc := filepath.Join(o.dir(), "opencode.jsonc")
+	if _, err := os.Stat(jsonc); err == nil {
+		return jsonc
+	}
+	return filepath.Join(o.dir(), "opencode.json")
+}
+
+func (o *openCode) ConfigFiles() []string { return []string{o.configFile()} }
+
+// openCodeMCP covers both the v2 mcp.servers.<n> shape and the deprecated
+// mcp.<n> shape (same fields).
+type openCodeMCP struct {
+	Type        string            `json:"type"`
+	Command     []string          `json:"command,omitempty"`
+	Environment map[string]string `json:"environment,omitempty"`
+	URL         string            `json:"url,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
+	OAuth       *bool             `json:"oauth,omitempty"`
+}
+
+func (o *openCode) load() (*jsonDoc, string, error) {
+	path := o.configFile()
+	data, _, exists, err := readConfig(path)
+	if err != nil {
+		return nil, path, err
+	}
+	if !exists {
+		data = []byte("{\n  \"$schema\": \"" + openCodeSchema + "\"\n}\n")
+	}
+	doc, err := parseJSONDoc(data)
+	if err != nil {
+		return nil, path, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return doc, path, nil
+}
+
+// entries returns the v2 servers and, separately, deprecated mcp.<n> ones.
+func (o *openCode) entries(doc *jsonDoc) (servers, legacy map[string]protocol.MCPEntry, err error) {
+	servers, legacy = map[string]protocol.MCPEntry{}, map[string]protocol.MCPEntry{}
+	var raw map[string]json.RawMessage
+	if _, err := doc.get([]string{"mcp", "servers"}, &raw); err != nil {
+		return nil, nil, err
+	}
+	for name, r := range raw {
+		if e, ok := decodeOpenCodeMCP(name, r); ok {
+			servers[name] = e
+		}
+	}
+	raw = nil
+	if _, err := doc.get([]string{"mcp"}, &raw); err != nil {
+		return nil, nil, err
+	}
+	for name, r := range raw {
+		if name == "servers" || name == "timeout" {
+			continue
+		}
+		if e, ok := decodeOpenCodeMCP(name, r); ok {
+			legacy[name] = e
+		}
+	}
+	return servers, legacy, nil
+}
+
+func decodeOpenCodeMCP(name string, r json.RawMessage) (protocol.MCPEntry, bool) {
+	var m openCodeMCP
+	if json.Unmarshal(r, &m) != nil {
+		return protocol.MCPEntry{}, false
+	}
+	switch m.Type {
+	case "local":
+		e := protocol.MCPEntry{Name: name, Type: "stdio", Env: m.Environment}
+		if len(m.Command) > 0 {
+			e.Command, e.Args = m.Command[0], m.Command[1:]
+		}
+		return e, true
+	case "remote":
+		return protocol.MCPEntry{Name: name, Type: "http", URL: m.URL, Headers: m.Headers}, true
+	}
+	return protocol.MCPEntry{}, false
+}
+
+func openCodeMCPFor(e protocol.MCPEntry) openCodeMCP {
+	if e.Type == "http" {
+		no := false
+		return openCodeMCP{Type: "remote", URL: e.URL, Headers: e.Headers, OAuth: &no}
+	}
+	return openCodeMCP{Type: "local", Command: append([]string{e.Command}, e.Args...), Environment: e.Env}
+}
+
+func (o *openCode) ListMCP() (map[string]protocol.MCPEntry, error) {
+	doc, path, err := o.load()
+	if err != nil {
+		return nil, err
+	}
+	servers, legacy, err := o.entries(doc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for name, e := range legacy {
+		if _, ok := servers[name]; !ok {
+			servers[name] = e
+		}
+	}
+	return servers, nil
+}
+
+func (o *openCode) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
+	doc, path, err := o.load()
+	if err != nil {
+		return nil, err
+	}
+	servers, legacy, err := o.entries(doc)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	ownedSet := ownedForeign(servers, owned)
+	foreign := func(n string) bool {
+		_, isLegacy := legacy[n]
+		return ownedSet(n) || isLegacy // we never write the deprecated shape
+	}
+	p := planMCP(servers, entries, owned, foreign)
+	var errs []error
+	var written []string
+	for _, name := range p.remove {
+		if err := doc.remove("mcp", "servers", name); err != nil {
+			errs = append(errs, fmt.Errorf("remove mcp %s: %w", name, err))
+		}
+	}
+	for _, e := range p.upsert {
+		if err := checkType(e); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := doc.set([]string{"mcp", "servers", e.Name}, openCodeMCPFor(e)); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", path, err))
+			continue
+		}
+		written = append(written, e.Name)
+	}
+	if len(p.remove) > 0 || len(written) > 0 {
+		if err := writeConfig(path, ensureNewline(doc.bytes()), 0o600); err != nil {
+			return nil, err
+		}
+	}
+	return written, finish(errs, p.conflicts)
+}
+
+func (o *openCode) SetAIProxy(cfg *protocol.AIProxyConfig) error {
+	doc, path, err := o.load()
+	if err != nil {
+		return err
+	}
+	settings := func(p string) []string { return []string{"providers", p, "settings"} }
+	changed := false
+	if cfg == nil {
+		for _, p := range openCodeProxyProviders {
+			if !isOurKey(doc.getString(append(settings(p), "apiKey")...)) {
+				continue
+			}
+			for _, step := range []func() error{
+				func() error { return doc.remove(append(settings(p), "baseURL")...) },
+				func() error { return doc.remove(append(settings(p), "apiKey")...) },
+				func() error { return doc.removeIfEmpty(settings(p)...) },
+				func() error { return doc.removeIfEmpty("providers", p) },
+				func() error { return doc.removeIfEmpty("providers") },
+			} {
+				if err := step(); err != nil {
+					return fmt.Errorf("%s: %w", path, err)
+				}
+			}
+			changed = true
+		}
+	} else {
+		want := map[string]string{"baseURL": cfg.BaseURL + "/v1", "apiKey": cfg.APIKey}
+		for _, p := range openCodeProxyProviders {
+			base, key := doc.getString(append(settings(p), "baseURL")...), doc.getString(append(settings(p), "apiKey")...)
+			if (base != "" || key != "") && !isOurKey(key) {
+				return &ConflictError{Names: []string{AIProxyItem}}
+			}
+		}
+		for _, p := range openCodeProxyProviders {
+			for _, k := range []string{"baseURL", "apiKey"} {
+				if doc.getString(append(settings(p), k)...) == want[k] {
+					continue
+				}
+				if err := doc.set(append(settings(p), k), want[k]); err != nil {
+					return fmt.Errorf("%s: %w", path, err)
+				}
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return writeConfig(path, ensureNewline(doc.bytes()), 0o600)
+}

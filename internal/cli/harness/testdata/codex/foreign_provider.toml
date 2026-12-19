@@ -1,0 +1,5 @@
+model_provider = "openai-custom"
+
+[model_providers.openai-custom]
+name = "Mine"
+base_url = "https://mine.example/v1"

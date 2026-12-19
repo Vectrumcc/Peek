@@ -1,0 +1,48 @@
+{
+  // OpenCode config with user comments
+  "$schema": "https://opencode.ai/config.json",
+  "theme": "tokyonight", // trailing comment
+  "mcp": {
+    "servers": {
+      // a server the user added by hand
+      "foreign": {
+        "type": "local",
+        "command": ["foreign-bin", "--flag"],
+        "environment": {"TOKEN": "user-secret"}
+      },
+      "aihead": {
+        "type": "remote",
+        "url": "https://hub.example/mcp",
+        "headers": {
+          "Authorization": "Bearer aih_mcp_abc"
+        },
+        "oauth": false
+      },
+      "files": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@mcp/files",
+          "/tmp"
+        ],
+        "environment": {
+          "API_TOKEN": "s3cr\"et",
+          "DEBUG": "1"
+        }
+      }
+    },
+    // deprecated v1 shape
+    "legacy": {
+      "type": "remote",
+      "url": "https://legacy.example/mcp"
+    }
+  },
+  "providers": {
+    "anthropic": {
+      "settings": {
+        "timeout": 600000
+      }
+    }
+  }
+}

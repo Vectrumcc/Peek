@@ -1,0 +1,345 @@
+package harness
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/johannSo/ai-head/internal/protocol"
+)
+
+// Codex config.toml is never round-tripped: everything we own lives in
+// marker blocks, the rest of the file is kept byte for byte. The top block
+// holds the top-level model_provider key (TOML needs it before any table),
+// the bottom block our [mcp_servers.*] and [model_providers.aihead] tables.
+const (
+	codexBegin       = "# >>> aihead managed (do not edit) >>>"
+	codexEnd         = "# <<< aihead managed <<<"
+	codexProviderID  = "aihead"
+	codexAuthPrefix  = "Bearer "
+	codexWireAPI     = "responses"
+	codexProxySuffix = "/v1"
+)
+
+type codex struct{ env Env }
+
+// NewCodex returns the Codex adapter.
+func NewCodex(env Env) Adapter { return &codex{env: env} }
+
+func (c *codex) ID() protocol.Harness { return protocol.Codex }
+
+// home is $CODEX_HOME, else ~/.codex.
+func (c *codex) home() string {
+	if d := c.env.getenv("CODEX_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(c.env.Home, ".codex")
+}
+
+func (c *codex) Detect() bool {
+	return c.env.onPath("codex") || dirExists(c.home()) || dirExists(filepath.Join(c.env.Home, ".codex"))
+}
+
+func (c *codex) SkillsDir() string     { return filepath.Join(c.home(), "skills") }
+func (c *codex) configFile() string    { return filepath.Join(c.home(), "config.toml") }
+func (c *codex) ConfigFiles() []string { return []string{c.configFile()} }
+
+// codexFile is config.toml split into the user's part and our model.
+type codexFile struct {
+	user    string         // file content without our blocks, byte for byte
+	foreign map[string]any // user part, parsed
+	mcp     map[string]protocol.MCPEntry
+	proxy   *protocol.AIProxyConfig
+}
+
+// codexTable is the shape of [mcp_servers.<n>] and [model_providers.<n>].
+type codexTable struct {
+	Name        string            `toml:"name"`
+	BaseURL     string            `toml:"base_url"`
+	WireAPI     string            `toml:"wire_api"`
+	Command     string            `toml:"command"`
+	Args        []string          `toml:"args"`
+	Env         map[string]string `toml:"env"`
+	URL         string            `toml:"url"`
+	HTTPHeaders map[string]string `toml:"http_headers"`
+}
+
+type codexManaged struct {
+	ModelProvider  string                `toml:"model_provider"`
+	MCPServers     map[string]codexTable `toml:"mcp_servers"`
+	ModelProviders map[string]codexTable `toml:"model_providers"`
+}
+
+func (c *codex) load() (*codexFile, error) {
+	path := c.configFile()
+	data, _, _, err := readConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	user, managed, err := splitManaged(string(data))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	f := &codexFile{user: user, foreign: map[string]any{}, mcp: map[string]protocol.MCPEntry{}}
+	if err := toml.Unmarshal([]byte(user), &f.foreign); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	var m codexManaged
+	if err := toml.Unmarshal([]byte(managed), &m); err != nil {
+		return nil, fmt.Errorf("parse aihead block in %s: %w", path, err)
+	}
+	for name, t := range m.MCPServers {
+		f.mcp[name] = t.entry(name)
+	}
+	if p, ok := m.ModelProviders[codexProviderID]; ok {
+		f.proxy = &protocol.AIProxyConfig{
+			BaseURL: strings.TrimSuffix(p.BaseURL, codexProxySuffix),
+			APIKey:  strings.TrimPrefix(p.HTTPHeaders["Authorization"], codexAuthPrefix),
+		}
+	}
+	return f, nil
+}
+
+func (t codexTable) entry(name string) protocol.MCPEntry {
+	if t.URL != "" {
+		return protocol.MCPEntry{Name: name, Type: "http", URL: t.URL, Headers: t.HTTPHeaders}
+	}
+	return protocol.MCPEntry{Name: name, Type: "stdio", Command: t.Command, Args: t.Args, Env: t.Env}
+}
+
+// splitManaged removes every marker block, returning the remaining content
+// and the concatenated block bodies.
+func splitManaged(s string) (user, managed string, err error) {
+	var u, m strings.Builder
+	in := false
+	for _, line := range strings.SplitAfter(s, "\n") {
+		switch strings.TrimSpace(line) {
+		case codexBegin:
+			if in {
+				return "", "", errors.New("nested aihead block")
+			}
+			in = true
+			continue
+		case codexEnd:
+			if !in {
+				return "", "", errors.New("aihead block end marker without begin")
+			}
+			in = false
+			continue
+		}
+		if in {
+			m.WriteString(line)
+		} else {
+			u.WriteString(line)
+		}
+	}
+	if in {
+		return "", "", errors.New("unterminated aihead block")
+	}
+	return u.String(), m.String(), nil
+}
+
+func (f *codexFile) foreignServers() map[string]any {
+	m, _ := f.foreign["mcp_servers"].(map[string]any)
+	return m
+}
+
+func (c *codex) ListMCP() (map[string]protocol.MCPEntry, error) {
+	f, err := c.load()
+	if err != nil {
+		return nil, err
+	}
+	out := maps.Clone(f.mcp)
+	for name, v := range f.foreignServers() {
+		t, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		var ct codexTable
+		if b, err := toml.Marshal(t); err == nil && toml.Unmarshal(b, &ct) == nil {
+			out[name] = ct.entry(name)
+		}
+	}
+	return out, nil
+}
+
+func (c *codex) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
+	f, err := c.load()
+	if err != nil {
+		return nil, err
+	}
+	// Ownership is structural: whatever sits outside our block is foreign.
+	foreign := f.foreignServers()
+	p := planMCP(f.mcp, entries, owned, func(n string) bool { _, ok := foreign[n]; return ok })
+	var errs []error
+	var written []string
+	for _, name := range p.remove {
+		delete(f.mcp, name)
+	}
+	for _, e := range p.upsert {
+		if err := checkType(e); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		f.mcp[e.Name] = e
+		written = append(written, e.Name)
+	}
+	if len(p.remove) > 0 || len(written) > 0 {
+		if err := c.write(f); err != nil {
+			return nil, err
+		}
+	}
+	return written, finish(errs, p.conflicts)
+}
+
+func (c *codex) SetAIProxy(cfg *protocol.AIProxyConfig) error {
+	f, err := c.load()
+	if err != nil {
+		return err
+	}
+	if cfg == nil {
+		if f.proxy == nil {
+			return nil
+		}
+		f.proxy = nil
+		return c.write(f)
+	}
+	_, topLevel := f.foreign["model_provider"]
+	providers, _ := f.foreign["model_providers"].(map[string]any)
+	if _, taken := providers[codexProviderID]; topLevel || taken {
+		return &ConflictError{Names: []string{AIProxyItem}}
+	}
+	if f.proxy != nil && *f.proxy == *cfg {
+		return nil
+	}
+	f.proxy = cfg
+	return c.write(f)
+}
+
+func (c *codex) write(f *codexFile) error {
+	out := f.render()
+	var check map[string]any
+	if err := toml.Unmarshal([]byte(out), &check); err != nil {
+		return fmt.Errorf("%s: refusing to write, result would be invalid TOML: %w", c.configFile(), err)
+	}
+	return writeConfig(c.configFile(), []byte(out), 0o600)
+}
+
+func (f *codexFile) render() string {
+	var b strings.Builder
+	if f.proxy != nil {
+		b.WriteString(codexBegin + "\n")
+		b.WriteString("model_provider = " + tomlString(codexProviderID) + "\n")
+		b.WriteString(codexEnd + "\n")
+	}
+	b.WriteString(f.user)
+	if len(f.mcp) == 0 && f.proxy == nil {
+		return b.String()
+	}
+	if f.user != "" && !strings.HasSuffix(f.user, "\n") {
+		b.WriteString("\n")
+	}
+	b.WriteString(codexBegin + "\n")
+	first := true
+	table := func(header string) {
+		if !first {
+			b.WriteString("\n")
+		}
+		first = false
+		b.WriteString("[" + header + "]\n")
+	}
+	for _, name := range slices.Sorted(maps.Keys(f.mcp)) {
+		e := f.mcp[name]
+		table("mcp_servers." + tomlKey(name))
+		if e.Type == "http" {
+			b.WriteString("url = " + tomlString(e.URL) + "\n")
+			if len(e.Headers) > 0 {
+				b.WriteString("http_headers = " + tomlInline(e.Headers) + "\n")
+			}
+			continue
+		}
+		b.WriteString("command = " + tomlString(e.Command) + "\n")
+		if len(e.Args) > 0 {
+			b.WriteString("args = " + tomlArray(e.Args) + "\n")
+		}
+		if len(e.Env) > 0 {
+			b.WriteString("env = " + tomlInline(e.Env) + "\n")
+		}
+	}
+	if f.proxy != nil {
+		table("model_providers." + codexProviderID)
+		b.WriteString("name = " + tomlString(codexProviderID) + "\n")
+		b.WriteString("base_url = " + tomlString(f.proxy.BaseURL+codexProxySuffix) + "\n")
+		b.WriteString("wire_api = " + tomlString(codexWireAPI) + "\n")
+		b.WriteString("http_headers = " + tomlInline(map[string]string{"Authorization": codexAuthPrefix + f.proxy.APIKey}) + "\n")
+	}
+	b.WriteString(codexEnd + "\n")
+	return b.String()
+}
+
+// tomlString encodes s as a TOML basic string.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			if r < 0x20 || r == 0x7f || r == utf8.RuneError {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// tomlKey returns k as a bare key when allowed, else quoted.
+func tomlKey(k string) string {
+	if k == "" {
+		return `""`
+	}
+	for _, r := range k {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return tomlString(k)
+		}
+	}
+	return k
+}
+
+func tomlArray(items []string) string {
+	q := make([]string, len(items))
+	for i, s := range items {
+		q[i] = tomlString(s)
+	}
+	return "[" + strings.Join(q, ", ") + "]"
+}
+
+func tomlInline(m map[string]string) string {
+	parts := make([]string, 0, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		parts = append(parts, tomlKey(k)+" = "+tomlString(m[k]))
+	}
+	return "{ " + strings.Join(parts, ", ") + " }"
+}

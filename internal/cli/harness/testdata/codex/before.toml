@@ -1,0 +1,18 @@
+# Codex config: user comments and layout must survive byte-for-byte.
+model = "gpt-5.5"  # trailing comment
+approval_policy = "on-request"
+
+[mcp_servers.foreign]
+command = "foreign-bin"
+args = ["--flag"]
+
+[mcp_servers.foreign.env]
+TOKEN = "user-secret"
+
+# another provider the user configured
+[model_providers.other]
+name = "Other"
+base_url = "https://other.example/v1"
+
+[profiles.work]
+model = "o3"

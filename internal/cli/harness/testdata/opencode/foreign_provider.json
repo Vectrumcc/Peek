@@ -1,0 +1,10 @@
+{
+  "providers": {
+    "openai": {
+      "settings": {
+        "baseURL": "https://mine.example/v1",
+        "apiKey": "sk-user"
+      }
+    }
+  }
+}

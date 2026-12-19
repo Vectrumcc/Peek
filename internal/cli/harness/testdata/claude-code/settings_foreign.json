@@ -1,0 +1,6 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://corp-proxy.example",
+    "ANTHROPIC_AUTH_TOKEN": "corp-token"
+  }
+}

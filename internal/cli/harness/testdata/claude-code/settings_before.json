@@ -1,0 +1,10 @@
+{
+  "model": "opus",
+  "theme": "dark",
+  "env": {
+    "DISABLE_TELEMETRY": "1"
+  },
+  "hooks": {
+    "Stop": []
+  }
+}

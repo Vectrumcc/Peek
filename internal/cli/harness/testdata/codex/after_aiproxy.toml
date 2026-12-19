@@ -1,0 +1,28 @@
+# >>> aihead managed (do not edit) >>>
+model_provider = "aihead"
+# <<< aihead managed <<<
+# Codex config: user comments and layout must survive byte-for-byte.
+model = "gpt-5.5"  # trailing comment
+approval_policy = "on-request"
+
+[mcp_servers.foreign]
+command = "foreign-bin"
+args = ["--flag"]
+
+[mcp_servers.foreign.env]
+TOKEN = "user-secret"
+
+# another provider the user configured
+[model_providers.other]
+name = "Other"
+base_url = "https://other.example/v1"
+
+[profiles.work]
+model = "o3"
+# >>> aihead managed (do not edit) >>>
+[model_providers.aihead]
+name = "aihead"
+base_url = "https://hub.example/v1"
+wire_api = "responses"
+http_headers = { Authorization = "Bearer aih_key_abc" }
+# <<< aihead managed <<<

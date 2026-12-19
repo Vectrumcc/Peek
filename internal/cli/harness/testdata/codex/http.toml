@@ -1,0 +1,5 @@
+# >>> aihead managed (do not edit) >>>
+[mcp_servers.aihead]
+url = "https://hub.example/mcp"
+http_headers = { Authorization = "Bearer aih_mcp_abc" }
+# <<< aihead managed <<<

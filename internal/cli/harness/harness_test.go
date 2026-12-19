@@ -1,0 +1,277 @@
+package harness
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/johannSo/ai-head/internal/protocol"
+)
+
+var update = flag.Bool("update", false, "rewrite golden files in testdata")
+
+// fakeRunner records every exec call instead of running anything.
+type fakeRunner struct {
+	calls [][]string
+	fail  map[string]error // keyed by "<subcommand> <name>", e.g. "add-json aihead"
+}
+
+func (f *fakeRunner) run(_ context.Context, name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, append([]string{name}, args...))
+	if f.fail != nil && len(args) >= 5 {
+		if err := f.fail[args[1]+" "+args[4]]; err != nil {
+			return []byte("boom"), err
+		}
+	}
+	return nil, nil
+}
+
+type testEnv struct {
+	Env
+	vars   map[string]string
+	onPath map[string]bool
+	runner *fakeRunner
+}
+
+// newTestEnv returns an Env rooted in a fresh temp home with nothing on PATH.
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	te := &testEnv{vars: map[string]string{}, onPath: map[string]bool{}, runner: &fakeRunner{}}
+	te.Env = Env{
+		Home:   t.TempDir(),
+		Getenv: func(k string) string { return te.vars[k] },
+		LookPath: func(bin string) (string, error) {
+			if te.onPath[bin] {
+				return "/usr/bin/" + bin, nil
+			}
+			return "", exec.ErrNotFound
+		},
+		Run: te.runner.run,
+	}
+	return te
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func copyFixture(t *testing.T, fixture, dst string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, readFile(t, filepath.Join("testdata", fixture)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// golden compares got with testdata/<name>; -update rewrites the file.
+func golden(t *testing.T, name string, got []byte) {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	if *update {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("missing golden %s (run with -update): %v", path, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("%s mismatch\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
+	}
+}
+
+func conflictNames(t *testing.T, err error) []string {
+	t.Helper()
+	var ce *ConflictError
+	if !errors.As(err, &ce) {
+		t.Fatalf("want *ConflictError, got %v", err)
+	}
+	return ce.Names
+}
+
+func sameStrings(t *testing.T, what string, got, want []string) {
+	t.Helper()
+	if len(got) == 0 && len(want) == 0 {
+		return
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s = %q, want %q", what, got, want)
+	}
+}
+
+var (
+	gatewayEntry = protocol.MCPEntry{
+		Name: "aihead", Type: "http", URL: "https://hub.example/mcp",
+		Headers: map[string]string{"Authorization": "Bearer aih_mcp_abc"},
+	}
+	stdioEntry = protocol.MCPEntry{
+		Name: "files", Type: "stdio", Command: "npx", Args: []string{"-y", "@mcp/files", "/tmp"},
+		Env: map[string]string{"API_TOKEN": "s3cr\"et", "DEBUG": "1"},
+	}
+	proxyCfg = &protocol.AIProxyConfig{BaseURL: "https://hub.example", APIKey: "aih_key_abc"}
+)
+
+func TestAllInProtocolOrder(t *testing.T) {
+	te := newTestEnv(t)
+	var ids []protocol.Harness
+	for _, a := range All(te.Env) {
+		ids = append(ids, a.ID())
+	}
+	if !reflect.DeepEqual(ids, protocol.AllHarnesses) {
+		t.Fatalf("All ids = %v, want %v", ids, protocol.AllHarnesses)
+	}
+}
+
+func TestDetect(t *testing.T) {
+	cases := []struct {
+		id  protocol.Harness
+		bin string
+		dir string // relative to home
+	}{
+		{protocol.ClaudeCode, "claude", ".claude"},
+		{protocol.Codex, "codex", ".codex"},
+		{protocol.OpenCode, "opencode", ".config/opencode"},
+	}
+	for i, c := range cases {
+		t.Run(string(c.id), func(t *testing.T) {
+			te := newTestEnv(t)
+			if All(te.Env)[i].Detect() {
+				t.Fatal("detected in empty home")
+			}
+			te.onPath[c.bin] = true
+			if !All(te.Env)[i].Detect() {
+				t.Fatal("not detected with binary on PATH")
+			}
+			te.onPath[c.bin] = false
+			if err := os.MkdirAll(filepath.Join(te.Home, c.dir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if !All(te.Env)[i].Detect() {
+				t.Fatal("not detected with config dir")
+			}
+		})
+	}
+	t.Run("codex honors CODEX_HOME", func(t *testing.T) {
+		te := newTestEnv(t)
+		te.vars["CODEX_HOME"] = filepath.Join(te.Home, "elsewhere")
+		if NewCodex(te.Env).Detect() {
+			t.Fatal("detected before CODEX_HOME exists")
+		}
+		os.MkdirAll(te.vars["CODEX_HOME"], 0o755)
+		if !NewCodex(te.Env).Detect() {
+			t.Fatal("CODEX_HOME dir not detected")
+		}
+	})
+}
+
+func TestSkillsDir(t *testing.T) {
+	te := newTestEnv(t)
+	h := te.Home
+	want := map[protocol.Harness]string{
+		protocol.ClaudeCode: filepath.Join(h, ".claude", "skills"),
+		protocol.Codex:      filepath.Join(h, ".codex", "skills"),
+		protocol.OpenCode:   filepath.Join(h, ".config", "opencode", "skills"),
+	}
+	for _, a := range All(te.Env) {
+		if got := a.SkillsDir(); got != want[a.ID()] {
+			t.Errorf("%s SkillsDir = %s, want %s", a.ID(), got, want[a.ID()])
+		}
+	}
+	te.vars["CODEX_HOME"] = "/opt/codex"
+	te.vars["CLAUDE_CONFIG_DIR"] = "/opt/claude"
+	if got := NewCodex(te.Env).SkillsDir(); got != "/opt/codex/skills" {
+		t.Errorf("codex SkillsDir with CODEX_HOME = %s", got)
+	}
+	if got := NewClaude(te.Env).SkillsDir(); got != want[protocol.ClaudeCode] {
+		t.Errorf("claude SkillsDir must ignore CLAUDE_CONFIG_DIR, got %s", got)
+	}
+}
+
+func TestApplyAddsAndRemovesOwnedOnly(t *testing.T) {
+	t.Run("claude-code", testClaudeApplyAddsAndRemovesOwnedOnly)
+	t.Run("codex", testCodexApplyAddsAndRemovesOwnedOnly)
+	t.Run("opencode", testOpenCodeApplyAddsAndRemovesOwnedOnly)
+}
+
+func TestApplyHTTPWithHeader(t *testing.T) {
+	t.Run("claude-code", testClaudeApplyHTTPWithHeader)
+	t.Run("codex", testCodexApplyHTTPWithHeader)
+	t.Run("opencode", testOpenCodeApplyHTTPWithHeader)
+}
+
+func TestApplyStdioWithEnv(t *testing.T) {
+	t.Run("claude-code", testClaudeApplyStdioWithEnv)
+	t.Run("codex", testCodexApplyStdioWithEnv)
+	t.Run("opencode", testOpenCodeApplyStdioWithEnv)
+}
+
+func TestAIProxySetUnset(t *testing.T) {
+	t.Run("claude-code", testClaudeAIProxySetUnset)
+	t.Run("codex", testCodexAIProxySetUnset)
+	t.Run("opencode", testOpenCodeAIProxySetUnset)
+}
+
+// roundTripEntries checks ListMCP returns what ApplyMCP wrote.
+func roundTripEntries(t *testing.T, a Adapter, want ...protocol.MCPEntry) {
+	t.Helper()
+	got, err := a.ListMCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range want {
+		g, ok := got[w.Name]
+		if !ok {
+			t.Errorf("ListMCP missing %s", w.Name)
+			continue
+		}
+		if !sameEntry(g, w) {
+			t.Errorf("ListMCP[%s] = %+v, want %+v", w.Name, g, w)
+		}
+	}
+}
+
+func TestWriteFileKeepsModeAndFollowsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.json")
+	os.WriteFile(real, []byte("{}"), 0o640)
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeConfig(link, []byte(`{"a":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink was replaced by a regular file")
+	}
+	fi, _ := os.Stat(real)
+	if fi.Mode().Perm() != 0o640 {
+		t.Fatalf("mode = %v, want 0640", fi.Mode().Perm())
+	}
+	if got := string(readFile(t, real)); got != `{"a":1}` {
+		t.Fatalf("content = %s", got)
+	}
+}
+
+func TestConflictErrorMessage(t *testing.T) {
+	err := error(&ConflictError{Names: []string{"a", "b"}})
+	if !strings.Contains(err.Error(), "a, b") {
+		t.Fatal(err)
+	}
+}

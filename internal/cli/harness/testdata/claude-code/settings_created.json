@@ -1,0 +1,6 @@
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://hub.example",
+    "ANTHROPIC_AUTH_TOKEN": "aih_key_abc"
+  }
+}

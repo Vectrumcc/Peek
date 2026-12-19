@@ -1,0 +1,204 @@
+package harness
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/johannSo/ai-head/internal/protocol"
+)
+
+// mustTOML asserts b parses as TOML and returns the document.
+func mustTOML(t *testing.T, b []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := toml.Unmarshal(b, &m); err != nil {
+		t.Fatalf("invalid TOML: %v\n%s", err, b)
+	}
+	return m
+}
+
+func codexSetup(t *testing.T, fixture string) (*testEnv, Adapter, string, []byte) {
+	t.Helper()
+	te := newTestEnv(t)
+	path := filepath.Join(te.Home, ".codex", "config.toml")
+	var before []byte
+	if fixture != "" {
+		copyFixture(t, fixture, path)
+		before = readFile(t, path)
+	}
+	return te, NewCodex(te.Env), path, before
+}
+
+func testCodexApplyAddsAndRemovesOwnedOnly(t *testing.T) {
+	_, a, path, before := codexSetup(t, "codex/before.toml")
+
+	written, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameStrings(t, "written", written, []string{"aihead", "files"})
+	got := readFile(t, path)
+	golden(t, "codex/after_apply.toml", got)
+	if !strings.HasPrefix(string(got), string(before)) {
+		t.Fatal("user content outside the managed block changed")
+	}
+	doc := mustTOML(t, got)
+	servers := doc["mcp_servers"].(map[string]any)
+	if _, ok := servers["foreign"]; !ok {
+		t.Fatal("foreign server lost")
+	}
+	roundTripEntries(t, a, gatewayEntry, stdioEntry)
+
+	// Re-applying the same state is a no-op.
+	written, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"aihead", "files"})
+	if err != nil || len(written) != 0 {
+		t.Fatalf("idempotent apply: written=%v err=%v", written, err)
+	}
+
+	// Removing an owned entry keeps the other one.
+	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, []string{"aihead", "files"}); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := a.ListMCP()
+	if _, ok := cur["files"]; ok {
+		t.Fatal("owned entry not removed")
+	}
+	if _, ok := cur["foreign"]; !ok {
+		t.Fatal("foreign entry removed")
+	}
+
+	// A foreign name is a conflict and never duplicated.
+	foreign := protocol.MCPEntry{Name: "foreign", Type: "http", URL: "https://hub.example/x"}
+	_, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, foreign}, []string{"aihead", "foreign"})
+	sameStrings(t, "conflicts", conflictNames(t, err), []string{"foreign"})
+	mustTOML(t, readFile(t, path))
+
+	// Removing everything we own restores the original bytes.
+	if _, err := a.ApplyMCP(nil, []string{"aihead"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); !bytesEqual(got, before) {
+		t.Fatalf("file not restored:\n%s", got)
+	}
+}
+
+func testCodexApplyHTTPWithHeader(t *testing.T) {
+	_, a, path, _ := codexSetup(t, "")
+	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, path)
+	golden(t, "codex/http.toml", got)
+	srv := mustTOML(t, got)["mcp_servers"].(map[string]any)["aihead"].(map[string]any)
+	if srv["url"] != gatewayEntry.URL || srv["http_headers"].(map[string]any)["Authorization"] != "Bearer aih_mcp_abc" {
+		t.Fatalf("unexpected entry %v", srv)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("new config mode = %v, want 0600", fi.Mode().Perm())
+	}
+}
+
+func testCodexApplyStdioWithEnv(t *testing.T) {
+	te, _, _, _ := codexSetup(t, "")
+	te.vars["CODEX_HOME"] = filepath.Join(te.Home, "codex-home")
+	a := NewCodex(te.Env)
+	if _, err := a.ApplyMCP([]protocol.MCPEntry{stdioEntry}, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(te.vars["CODEX_HOME"], "config.toml")
+	sameStrings(t, "ConfigFiles", a.ConfigFiles(), []string{path})
+	got := readFile(t, path)
+	golden(t, "codex/stdio.toml", got)
+	srv := mustTOML(t, got)["mcp_servers"].(map[string]any)["files"].(map[string]any)
+	if srv["command"] != "npx" || srv["env"].(map[string]any)["API_TOKEN"] != `s3cr"et` {
+		t.Fatalf("unexpected entry %v", srv)
+	}
+	roundTripEntries(t, a, stdioEntry)
+}
+
+func testCodexAIProxySetUnset(t *testing.T) {
+	_, a, path, before := codexSetup(t, "codex/before.toml")
+
+	if err := a.SetAIProxy(proxyCfg); err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, path)
+	golden(t, "codex/after_aiproxy.toml", got)
+	doc := mustTOML(t, got)
+	if doc["model_provider"] != "aihead" || doc["model"] != "gpt-5.5" {
+		t.Fatalf("top-level keys wrong: %v", doc)
+	}
+	p := doc["model_providers"].(map[string]any)
+	ours := p["aihead"].(map[string]any)
+	if ours["base_url"] != "https://hub.example/v1" || ours["wire_api"] != "responses" ||
+		ours["http_headers"].(map[string]any)["Authorization"] != "Bearer aih_key_abc" {
+		t.Fatalf("provider = %v", ours)
+	}
+	if _, ok := p["other"]; !ok {
+		t.Fatal("foreign provider lost")
+	}
+
+	// MCP and proxy blocks coexist and are removed independently.
+	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mustTOML(t, readFile(t, path))
+	if err := a.SetAIProxy(nil); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := a.ListMCP(); cur["aihead"].URL != gatewayEntry.URL {
+		t.Fatal("unsetting the proxy dropped the MCP entry")
+	}
+	if _, err := a.ApplyMCP(nil, []string{"aihead"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); !bytesEqual(got, before) {
+		t.Fatalf("file not restored:\n%s", got)
+	}
+
+	// A foreign top-level model_provider is a conflict.
+	_, a, path, before = codexSetup(t, "codex/foreign_provider.toml")
+	sameStrings(t, "conflicts", conflictNames(t, a.SetAIProxy(proxyCfg)), []string{AIProxyItem})
+	if err := a.SetAIProxy(nil); err != nil {
+		t.Fatal(err)
+	}
+	if !bytesEqual(readFile(t, path), before) {
+		t.Fatal("foreign provider config modified")
+	}
+
+	// A foreign [model_providers.aihead] table is a conflict too.
+	_, a, path, _ = codexSetup(t, "")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	os.WriteFile(path, []byte("[model_providers.aihead]\nname = \"mine\"\n"), 0o600)
+	sameStrings(t, "conflicts", conflictNames(t, a.SetAIProxy(proxyCfg)), []string{AIProxyItem})
+}
+
+func TestCodexRejectsBrokenFiles(t *testing.T) {
+	_, a, path, _ := codexSetup(t, "")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+
+	// Unterminated managed block: refuse to touch the file.
+	broken := "model = \"x\"\n" + codexBegin + "\n[mcp_servers.aihead]\n"
+	os.WriteFile(path, []byte(broken), 0o600)
+	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, nil); err == nil {
+		t.Fatal("want error for unterminated block")
+	}
+	if string(readFile(t, path)) != broken {
+		t.Fatal("broken file modified")
+	}
+
+	// An inline mcp_servers table cannot be extended: the result would be
+	// invalid TOML, so nothing is written.
+	inline := "mcp_servers = { foreign = { command = \"x\" } }\n"
+	os.WriteFile(path, []byte(inline), 0o600)
+	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, nil); err == nil {
+		t.Fatal("want error for unextendable inline table")
+	}
+	if string(readFile(t, path)) != inline {
+		t.Fatal("file modified although the result was invalid")
+	}
+}

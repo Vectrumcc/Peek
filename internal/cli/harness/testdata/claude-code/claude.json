@@ -1,0 +1,23 @@
+{
+  "numStartups": 42,
+  "mcpServers": {
+    "foreign": {
+      "command": "foreign-bin",
+      "args": ["--flag"],
+      "env": {"TOKEN": "user-secret"}
+    },
+    "aihead": {
+      "type": "http",
+      "url": "https://hub.example/mcp-old",
+      "headers": {"Authorization": "Bearer aih_mcp_old"}
+    },
+    "stale": {
+      "type": "stdio",
+      "command": "stale-bin",
+      "args": []
+    }
+  },
+  "projects": {
+    "/work/repo": {"mcpServers": {"project-only": {"type": "http", "url": "https://p.example"}}}
+  }
+}

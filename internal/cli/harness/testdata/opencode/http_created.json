@@ -1,0 +1,15 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "aihead": {
+        "type": "remote",
+        "url": "https://hub.example/mcp",
+        "headers": {
+          "Authorization": "Bearer aih_mcp_abc"
+        },
+        "oauth": false
+      }
+    }
+  }
+}

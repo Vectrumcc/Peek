@@ -1,0 +1,27 @@
+{
+  "providers": {
+    "openai": {
+      "settings": {
+        "baseURL": "https://mine.example/v1",
+        "apiKey": "sk-user"
+      }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "files": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "@mcp/files",
+          "/tmp"
+        ],
+        "environment": {
+          "API_TOKEN": "s3cr\"et",
+          "DEBUG": "1"
+        }
+      }
+    }
+  }
+}
