@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"os"
 	"strings"
 	"testing"
 )
@@ -60,12 +61,16 @@ func TestUnpackRejectsTraversal(t *testing.T) {
 		"dotdot":   {Name: "../evil", Mode: 0o644},
 		"nested":   {Name: "a/../../evil", Mode: 0o644},
 		"absolute": {Name: "/etc/passwd", Mode: 0o644},
-		"symlink":  {Name: "link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
-		"hardlink": {Name: "link", Typeflag: tar.TypeLink, Linkname: "SKILL.md"},
 	} {
 		if _, err := Unpack(tarGz(t, h)); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
+	}
+	got, err := Unpack(tarGz(t, tar.Header{Name: "ok", Mode: 0o644},
+		tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"},
+		tar.Header{Name: "hl", Typeflag: tar.TypeLink, Linkname: "ok"}))
+	if err != nil || len(got) != 1 {
+		t.Errorf("links must be skipped: %v %v", got, err)
 	}
 	if _, err := Unpack(tarGz(t, tar.Header{Name: "big", Size: MaxTotalBytes + 1, Mode: 0o644})); err == nil {
 		t.Error("oversize: expected error")
@@ -114,5 +119,40 @@ func TestSetDescription(t *testing.T) {
 	out, err = SetDescription([]byte("---\nname: s\n---\nx"), "added")
 	if _, d, _ := ParseFrontmatter(out); err != nil || d != "added" {
 		t.Fatalf("append: %q %v", out, err)
+	}
+}
+
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestFrontmatterFixtures(t *testing.T) {
+	for _, c := range []struct{ file, name, desc string }{
+		{"colon.md", "colon-skill", "Use when: the user asks for X, or says \"do Y\""},
+		{"realistic.md", "pdf-tools", "Extract text and tables from PDF files, fill forms, merge documents. Use when working with PDFs or when the user mentions forms: fill them in."},
+		{"block.md", "block-skill", "First line second line"},
+		{"quoted.md", "quoted-skill", "A quoted: description"},
+		{"crlf_bom.md", "crlf-skill", "Windows authored"},
+	} {
+		n, d, err := ParseFrontmatter(fixture(t, c.file))
+		if err != nil || n != c.name || d != c.desc {
+			t.Errorf("%s: got %q %q %v", c.file, n, d, err)
+		}
+	}
+}
+
+func TestSetDescriptionTolerant(t *testing.T) {
+	out, err := SetDescription(fixture(t, "colon.md"), "fresh: one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, d, err := ParseFrontmatter(out)
+	if err != nil || n != "colon-skill" || d != "fresh: one" || !strings.Contains(string(out), "license: MIT") || !strings.Contains(string(out), "# Colon") {
+		t.Fatalf("out = %q (%q %q %v)", out, n, d, err)
 	}
 }

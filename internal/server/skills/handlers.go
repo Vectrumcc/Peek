@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -266,7 +267,7 @@ func (h handler) file(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 404, "file not found")
 		return
 	}
-	if bytes.IndexByte(f.Data, 0) >= 0 {
+	if bytes.IndexByte(f.Data, 0) >= 0 || !utf8.Valid(f.Data) {
 		httpx.Error(w, 415, "binary file")
 		return
 	}

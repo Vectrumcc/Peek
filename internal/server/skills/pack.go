@@ -109,7 +109,7 @@ func readLimited(r io.Reader, l *limiter) ([]byte, error) {
 	return b, l.add(int64(len(b)))
 }
 
-// Unpack reads a tar.gz, rejecting absolute paths, "..", links, more than
+// Unpack reads a tar.gz, rejecting absolute paths and "..", skipping links, more than
 // 2000 files or more than 20 MiB of content.
 func Unpack(tarGz []byte) (map[string]File, error) {
 	gz, err := gzip.NewReader(bytes.NewReader(tarGz))
@@ -132,8 +132,8 @@ func Unpack(tarGz []byte) (map[string]File, error) {
 		case tar.TypeDir:
 			continue
 		case tar.TypeReg:
-		case tar.TypeXGlobalHeader:
-			continue
+		case tar.TypeXGlobalHeader, tar.TypeSymlink, tar.TypeLink:
+			continue // links are skipped, not fatal
 		default:
 			return nil, fmt.Errorf("unsupported entry %q (type %c)", h.Name, h.Typeflag)
 		}
@@ -166,7 +166,7 @@ func unzip(data []byte) (map[string]File, error) {
 			continue
 		}
 		if zf.Mode()&fs.ModeSymlink != 0 {
-			return nil, fmt.Errorf("unsupported entry %q (symlink)", zf.Name)
+			continue
 		}
 		if strings.HasPrefix(zf.Name, "__MACOSX/") {
 			continue
