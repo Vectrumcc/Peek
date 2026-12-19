@@ -1,6 +1,9 @@
 package cmd
 
 import (
+	"context"
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	"github.com/johannSo/ai-head/internal/cli/login"
@@ -15,10 +18,19 @@ func addLoginFlags(c *cobra.Command, o *login.Options) {
 }
 
 func runLogin(c *cobra.Command, o login.Options, d Deps) error {
+	out := c.OutOrStdout()
+	post := d.PostLogin
+	if post == nil {
+		// Placeholder until the sync/daemon tasks wire their hook.
+		post = func(context.Context, login.PostLoginOptions) error {
+			fmt.Fprintln(out, "Run `aihead sync` to sync.")
+			return nil
+		}
+	}
 	return login.Run(c.Context(), o, login.Deps{
-		Out:         c.OutOrStdout(),
+		Out:         out,
 		Detect:      d.Detect,
-		PostLogin:   d.PostLogin,
+		PostLogin:   post,
 		OpenBrowser: login.OpenBrowser,
 	})
 }

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -143,5 +145,56 @@ func TestLoginRequiresServer(t *testing.T) {
 	isolate(t)
 	if err := Run(context.Background(), Options{}, Deps{}); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestLoginStoresAbsoluteCAPathAndRealHostname(t *testing.T) {
+	isolate(t)
+	srv, _, codeBody := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "t", DeviceID: "d", DeviceName: "n"})
+	wd := t.TempDir()
+	t.Chdir(wd)
+	tlsSrv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer tlsSrv.Close()
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tlsSrv.Certificate().Raw})
+	if err := os.WriteFile("ca.pem", pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := Run(context.Background(), Options{Server: srv.URL, CAFile: "ca.pem", Name: "mybox"}, Deps{
+		Out: &out, PollEvery: 5 * time.Millisecond, Hostname: func() (string, error) { return "realhost", nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.Load()
+	if !filepath.IsAbs(cfg.CAFile) || filepath.Base(cfg.CAFile) != "ca.pem" {
+		t.Fatalf("CAFile = %q", cfg.CAFile)
+	}
+	if h := codeBody.Load().(map[string]any)["hostname"]; h != "realhost" {
+		t.Fatalf("hostname = %v", h)
+	}
+	if !strings.Contains(out.String(), `Name it "mybox"`) {
+		t.Fatalf("out = %s", out.String())
+	}
+}
+
+func TestLoginToleratesTransientPollErrors(t *testing.T) {
+	isolate(t)
+	var n atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/device/code", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(protocol.DeviceCodeResponse{DeviceCode: "dc", UserCode: "U", Interval: 1, ExpiresIn: 30})
+	})
+	mux.HandleFunc("POST /api/device/token", func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) <= 2 {
+			http.Error(w, "boom", 502)
+			return
+		}
+		json.NewEncoder(w).Encode(protocol.DeviceTokenResponse{Status: "approved", Token: "t", DeviceID: "d", DeviceName: "n"})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	if err := Run(context.Background(), Options{Server: srv.URL}, Deps{PollEvery: 5 * time.Millisecond}); err != nil {
+		t.Fatal(err)
 	}
 }

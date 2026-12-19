@@ -122,7 +122,7 @@ func (c *Client) newRequest(ctx context.Context, method, target string, body any
 	}
 	if auth && c.token != "" {
 		// Never leak the device token to another origin.
-		if u, err := url.Parse(target); err == nil && u.Host == c.base.Host {
+		if u, err := url.Parse(target); err == nil && u.Scheme == c.base.Scheme && u.Host == c.base.Host {
 			req.Header.Set("Authorization", "Bearer "+c.token)
 		}
 	}

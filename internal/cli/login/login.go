@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/johannSo/ai-head/internal/cli/config"
@@ -42,6 +44,8 @@ type Deps struct {
 	PollEvery time.Duration
 }
 
+const maxPollFailures = 5
+
 // Run performs the device flow and saves the config on approval.
 func Run(ctx context.Context, opts Options, d Deps) error {
 	if d.Out == nil {
@@ -62,11 +66,15 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 		return errors.New("--server is required")
 	}
 	server := hubclient.NormalizeServer(opts.Server)
-
-	host := opts.Name
-	if host == "" {
-		host, _ = d.Hostname()
+	if opts.CAFile != "" {
+		abs, err := filepath.Abs(opts.CAFile)
+		if err != nil {
+			return fmt.Errorf("resolve --cacert: %w", err)
+		}
+		opts.CAFile = abs
 	}
+
+	host, _ := d.Hostname()
 	var harnesses []protocol.Harness
 	if d.Detect != nil {
 		harnesses = d.Detect()
@@ -83,6 +91,9 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 
 	fmt.Fprintf(d.Out, "Open %s and confirm code %s\n", code.VerificationURI, code.UserCode)
 	fmt.Fprintf(d.Out, "Or open directly: %s\n", code.VerificationURIComplete)
+	if opts.Name != "" {
+		fmt.Fprintf(d.Out, "Name it %q when approving.\n", opts.Name)
+	}
 	if d.OpenBrowser != nil {
 		d.OpenBrowser(code.VerificationURIComplete)
 	}
@@ -95,6 +106,8 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
+	parent := ctx
+	failures := 0
 	if code.ExpiresIn > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(code.ExpiresIn)*time.Second)
@@ -119,8 +132,13 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 			if ctx.Err() != nil {
 				continue // handled by the select above
 			}
-			return fmt.Errorf("poll for approval: %w", err)
+			var he *hubclient.HTTPError
+			if failures++; failures >= maxPollFailures || errors.As(err, &he) && he.Status >= 400 && he.Status < 500 {
+				return fmt.Errorf("poll for approval: %w", err)
+			}
+			continue
 		}
+		failures = 0
 		switch resp.Status {
 		case "pending":
 		case "approved":
@@ -133,7 +151,7 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 			}
 			fmt.Fprintf(d.Out, "Logged in as device %q.\n", cfg.DeviceName)
 			if d.PostLogin != nil {
-				return d.PostLogin(ctx, PostLoginOptions{Config: cfg, NoDaemon: opts.NoDaemon})
+				return d.PostLogin(parent, PostLoginOptions{Config: cfg, NoDaemon: opts.NoDaemon})
 			}
 			return nil
 		case "denied":
@@ -149,6 +167,9 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 // OpenBrowser tries xdg-open without blocking; failures are ignored. It does
 // nothing on headless sessions.
 func OpenBrowser(url string) {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return
+	}
 	if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
 		return
 	}

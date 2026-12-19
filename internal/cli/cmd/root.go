@@ -28,10 +28,6 @@ type Deps struct {
 func DefaultDeps() Deps {
 	return Deps{
 		Detect: detectHarnesses,
-		PostLogin: func(ctx context.Context, o login.PostLoginOptions) error {
-			fmt.Println("Run `aihead sync` to sync.")
-			return nil
-		},
 	}
 }
 
