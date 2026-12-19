@@ -6,6 +6,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
+	"github.com/johannSo/ai-head/internal/server/assign"
 	"github.com/johannSo/ai-head/internal/server/auth"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/devices"
@@ -33,6 +34,7 @@ func buildRouter(d *deps.Deps) http.Handler {
 		auth.MountSession(s, d)
 		devices.MountSession(s, d)
 		activity.MountSession(s, d.Activity)
+		assign.Mount(s, d) // profiles, matrices, assignments
 		// Later tasks mount session (UI) routes here (e.g. devices.Mount(s, d)).
 	})
 
