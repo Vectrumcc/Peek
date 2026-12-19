@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"sort"
@@ -103,7 +104,9 @@ func (h clientHandler) load(ctx context.Context, r *http.Request, id string) (*C
 		if err := rows.Scan(&s.MCPID, &s.Name, &dis); err != nil {
 			return nil, err
 		}
-		json.Unmarshal([]byte(dis), &s.DisabledTools)
+		if s.DisabledTools, err = parseToolList(dis); err != nil {
+			log.Printf("clients: %s: unreadable disabled_tools for %s: %v", id, s.Name, err)
+		}
 		if s.DisabledTools == nil {
 			s.DisabledTools = []string{}
 		}
@@ -345,22 +348,38 @@ func (h clientHandler) rotate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := chi.URLParam(r, "id")
 	tok := crypto.NewToken(ClientTokenPrefix)
-	res, err := h.d.DB.SQL.ExecContext(ctx, `UPDATE clients SET token_hash=? WHERE id=?`, crypto.HashToken(tok), id)
+	tx, err := h.d.DB.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		h.fail(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		h.fail(w, errClientNotFound)
+	defer tx.Rollback()
+	var name string
+	err = tx.QueryRowContext(ctx, `SELECT name FROM clients WHERE id=?`, id).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = errClientNotFound
+	}
+	if err != nil {
+		h.fail(w, err)
 		return
 	}
-	if err := DeleteTokens(ctx, h.d, OwnerClient, id); err != nil {
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE clients SET token_hash=? WHERE id=?`, []any{crypto.HashToken(tok), id}},
+		{`DELETE FROM mcp_tokens WHERE owner_kind=? AND owner_id=?`, []any{OwnerClient, id}},
+	} {
+		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
+			h.fail(w, err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		h.fail(w, err)
 		return
 	}
 	h.gw.EndClientSessions(id)
-	var name string
-	h.d.DB.SQL.QueryRowContext(ctx, `SELECT name FROM clients WHERE id=?`, id).Scan(&name)
 	h.d.Activity.Add(ctx, activity.KindClient, name, "Client token rotated", map[string]any{"clientId": id})
 	httpx.JSON(w, 200, map[string]string{"token": tok})
 }

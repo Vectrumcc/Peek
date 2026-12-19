@@ -117,8 +117,9 @@ func (u *upstream) transport() (mcp.Transport, *tailBuffer) {
 }
 
 // connect starts a new client session (no locking).
-func (u *upstream) connect(ctx context.Context) (*mcp.ClientSession, *tailBuffer, error) {
-	ctx, cancel := context.WithTimeout(ctx, ConnectTimeout)
+func (u *upstream) connect(parent context.Context) (*mcp.ClientSession, *tailBuffer, error) {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(parent, ConnectTimeout)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "aihead", Version: version.Version}, &mcp.ClientOptions{
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
@@ -128,7 +129,10 @@ func (u *upstream) connect(ctx context.Context) (*mcp.ClientSession, *tailBuffer
 	t, tail := u.transport()
 	cs, err := client.Connect(ctx, t, nil)
 	if err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		switch {
+		case errors.Is(parent.Err(), context.DeadlineExceeded):
+			err = fmt.Errorf("connect timed out after %s (caller deadline)", time.Since(start).Round(time.Millisecond))
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			err = fmt.Errorf("connect timed out after %s", ConnectTimeout)
 		}
 		return nil, nil, withStderr(fmt.Errorf("connect: %w", err), tail)
@@ -274,15 +278,22 @@ func (u *upstream) refresh(ctx context.Context) ([]*mcp.Tool, error) {
 		return nil, err
 	}
 	defer u.end()
+	start := time.Now()
 	lctx, cancel := context.WithTimeout(ctx, ListTimeout)
 	defer cancel()
 	tools := []*mcp.Tool{}
 	for t, err := range cs.Tools(lctx, nil) {
 		if err != nil {
-			if errors.Is(lctx.Err(), context.DeadlineExceeded) {
-				err = fmt.Errorf("tools/list timed out after %s", ListTimeout)
-			} else if ctx.Err() != nil {
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+				// The caller's deadline (e.g. the gateway's per-server
+				// bound) fired first; still an unresponsive upstream.
+				err = fmt.Errorf("tools/list timed out after %s (caller deadline)",
+					time.Since(start).Round(time.Millisecond))
+			case ctx.Err() != nil:
 				return nil, ctx.Err() // caller gave up; not the upstream's fault
+			case errors.Is(lctx.Err(), context.DeadlineExceeded):
+				err = fmt.Errorf("tools/list timed out after %s", ListTimeout)
 			}
 			err = fmt.Errorf("tools/list: %w", err)
 			u.fail(cs, err)

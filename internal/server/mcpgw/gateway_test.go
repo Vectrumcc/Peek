@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -321,6 +322,10 @@ func TestHangingUpstreamDoesNotBlockOthers(t *testing.T) {
 	if err != nil || resultText(t, res) != "ok" {
 		t.Fatalf("call = %+v %v", res, err)
 	}
+	// The status names the deadline that actually fired (the gateway's).
+	if st, le := e.status(hang); st != "error" || !strings.Contains(le, "caller deadline") {
+		t.Fatalf("hang status = %q %q", st, le)
+	}
 }
 
 func rawStatus(t *testing.T, e *env, token string) *http.Response {
@@ -495,5 +500,103 @@ func TestSessionBoundToOwner(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("cross-owner session use: %d", resp.StatusCode)
+	}
+}
+
+// hangingHTTPUpstream accepts connections but never answers (so connecting
+// to it hangs until the caller gives up).
+func hangingHTTPUpstream(t *testing.T) string {
+	t.Helper()
+	stop := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-stop:
+		}
+	}))
+	t.Cleanup(func() { close(stop); ts.CloseClientConnections(); ts.Close() })
+	return ts.URL + "/mcp"
+}
+
+func TestRebuildWithHangingUpstreamDoesNotStallRequests(t *testing.T) {
+	setVar(t, &mcpgw.GatewayListTimeout, 3*time.Second)
+	hangURL := hangingHTTPUpstream(t)
+	e := newEnv(t)
+	fake := e.addServer("fake", "stdio", stdioFake, nil, nil, "", nil)
+	hang := e.addServer("hang", "http", "", nil, nil, hangURL, nil)
+	c := e.newClient("c", access{MCPID: fake}, access{MCPID: hang})
+	cs := e.gwClient(c.Token, nil) // initial build waits once for the hanging upstream
+	if got := names(t, cs); got != "fake__add,fake__echo,fake__getenv,fake__grow" {
+		t.Fatalf("tools = %s", got)
+	}
+
+	// Start a rebuild; it hangs ~GatewayListTimeout on the "hang" upstream
+	// (a hanging connect gets no manager backoff).
+	e.s.Gateway.ClientChanged(c.ID)
+	time.Sleep(100 * time.Millisecond)
+
+	start := time.Now()
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fake__echo", Arguments: map[string]any{"text": "a"}})
+	if err != nil || resultText(t, res) != "a" {
+		t.Fatalf("call = %+v %v", res, err)
+	}
+	cs2 := e.gwClient(c.Token, nil) // new session while the rebuild is pending
+	if got := names(t, cs2); !strings.Contains(got, "fake__echo") {
+		t.Fatalf("new session tools = %s", got)
+	}
+	if resp := rawStatus(t, e, c.Token); resp.StatusCode != 200 { // legacy initialize
+		t.Fatalf("initialize: %d", resp.StatusCode)
+	}
+	if el := time.Since(start); el > 1500*time.Millisecond {
+		t.Fatalf("requests during a pending rebuild took %s", el)
+	}
+}
+
+func TestRouteFollowsServerIDForIdenticalTool(t *testing.T) {
+	url := httpUpstream(t, "Bearer up")
+	e := newEnv(t)
+	a := e.addServer("a", "stdio", stdioFake, nil, nil, "", nil)
+	b := e.addServer("b", "http", "", nil, nil, url, map[string]string{"Authorization": "Bearer up"})
+	c := e.newClient("c", access{MCPID: a}, access{MCPID: b})
+	changed := make(chan struct{}, 1)
+	cs := e.gwClient(c.Token, changed)
+	call := func() string {
+		t.Helper()
+		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "a__echo", Arguments: map[string]any{"text": "x"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resultText(t, res)
+	}
+	if got := call(); got != "x" {
+		t.Fatalf("before rename: %q", got)
+	}
+	// "a__echo" now names server b's identical echo tool.
+	e.exec(`UPDATE mcp_servers SET name='tmp' WHERE id=?`, a)
+	e.exec(`UPDATE mcp_servers SET name='a' WHERE id=?`, b)
+	e.s.MCP.NotifyToolsChanged(a)
+	waitChanged(t, changed)
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(names(t, cs), "tmp__echo") && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := call(); got != "http:x" {
+		t.Fatalf("after rename a__echo routed to %q, want server b", got)
+	}
+}
+
+func TestCorruptDisabledToolsFailsClosed(t *testing.T) {
+	e := newEnv(t)
+	fake := e.addServer("fake", "stdio", stdioFake, nil, nil, "", nil)
+	other := e.addServer("other", "stdio", stdioFake, nil, nil, "", nil)
+	c := e.newClient("c", access{MCPID: fake}, access{MCPID: other})
+	e.exec(`UPDATE client_mcp SET disabled_tools='{broken' WHERE mcp_id=?`, fake)
+	cs := e.gwClient(c.Token, nil)
+	if got := names(t, cs); got != "other__add,other__echo,other__getenv,other__grow" {
+		t.Fatalf("tools = %s", got)
+	}
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "fake__echo", Arguments: map[string]any{"text": "x"}})
+	if err == nil && !res.IsError {
+		t.Fatal("call to server with unreadable disabled_tools allowed")
 	}
 }

@@ -73,7 +73,7 @@ var errGone = errors.New("gateway owner gone")
 // route is a tool registered on a view's server.
 type route struct {
 	serverID, server, tool string
-	sig                    string // JSON of the registered tool, for change detection
+	sig                    string // server ID + JSON of the registered tool, for change detection
 }
 
 // view is the cached go-sdk server for one owner. Its tool set is rebuilt in
@@ -88,9 +88,10 @@ type view struct {
 	tools      map[string]route // registered tool name → route
 	incomplete bool             // an upstream's tools were unavailable at last build
 	lastRetry  time.Time        // last rebuild (paces tools/list-triggered retries)
-	want, done uint64           // requested / completed rebuild generations
 	running    bool             // a rebuild loop is active
-	doneCh     chan struct{}    // closed (and replaced) when done advances
+	again      bool             // another rebuild was requested while running
+	ready      chan struct{}    // closed once the first build finished (or the view is gone)
+	readyDone  bool             // ready is closed
 	gone       bool             // owner deleted; view dropped
 }
 
@@ -202,8 +203,12 @@ func (g *Gateway) touchClient(id string) {
 	g.d.DB.SQL.ExecContext(context.Background(), `UPDATE clients SET last_used_at=? WHERE id=?`, now.UnixMilli(), id)
 }
 
-// getServer returns the owner's cached view server, building it on first use
-// and waiting for any pending rebuild so new sessions see current access.
+// getServer returns the owner's cached view server, building it on first
+// use. Only the initial build is waited for: later rebuilds may take up to
+// GatewayListTimeout when an upstream hangs, and go-sdk calls getServer for
+// every request without a session ID, so waiting for them would stall calls
+// to healthy servers. Calls re-check access themselves (see forward) and tool
+// list changes reach sessions via notifications/tools/list_changed.
 func (g *Gateway) getServer(r *http.Request) *mcp.Server {
 	o, ok := r.Context().Value(ownerKey{}).(owner)
 	if !ok {
@@ -219,14 +224,14 @@ func (g *Gateway) getServer(r *http.Request) *mcp.Server {
 	} else {
 		g.mu.Unlock()
 	}
-	if !v.waitFresh(r.Context()) {
+	if !v.waitReady(r.Context()) {
 		return nil
 	}
 	return v.srv
 }
 
 func (g *Gateway) newView(o owner) *view {
-	v := &view{owner: o, tools: map[string]route{}, refs: map[string]bool{}, doneCh: make(chan struct{})}
+	v := &view{owner: o, tools: map[string]route{}, refs: map[string]bool{}, ready: make(chan struct{})}
 	v.srv = mcp.NewServer(&mcp.Implementation{Name: "aihead", Version: version.Version}, &mcp.ServerOptions{
 		// Advertise tools (with list_changed) even while the view is empty.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
@@ -242,24 +247,25 @@ func (g *Gateway) newView(o owner) *view {
 	return v
 }
 
-// waitFresh waits until every rebuild requested so far has completed; false
-// if ctx ended first or the owner is gone.
-func (v *view) waitFresh(ctx context.Context) bool {
-	v.mu.Lock()
-	target := v.want
-	for v.done < target && !v.gone {
-		ch := v.doneCh
-		v.mu.Unlock()
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return false
-		}
-		v.mu.Lock()
+// waitReady waits for the view's first build; false if ctx ended first or
+// the owner is gone.
+func (v *view) waitReady(ctx context.Context) bool {
+	select {
+	case <-v.ready:
+	case <-ctx.Done():
+		return false
 	}
-	gone := v.gone
-	v.mu.Unlock()
-	return !gone
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return !v.gone
+}
+
+// markReadyLocked closes ready once.
+func (v *view) markReadyLocked() {
+	if !v.readyDone {
+		v.readyDone = true
+		close(v.ready)
+	}
 }
 
 // invalidate requests a rebuild of v; rebuilds are coalesced and run one at a
@@ -270,32 +276,27 @@ func (g *Gateway) invalidate(v *view) {
 	if v.gone {
 		return
 	}
-	v.want++
 	if v.running {
+		v.again = true
 		return
 	}
 	v.running = true
 	if !g.m.bg(func(ctx context.Context) { g.rebuildLoop(ctx, v) }) {
 		v.running = false // manager closed
 		v.gone = true
-		close(v.doneCh)
+		v.markReadyLocked()
 	}
 }
 
 func (g *Gateway) rebuildLoop(ctx context.Context, v *view) {
 	for {
-		v.mu.Lock()
-		target := v.want
-		v.mu.Unlock()
 		gone := g.rebuild(ctx, v)
 		v.mu.Lock()
-		v.done = target
 		if gone {
 			v.gone = true
 		}
-		close(v.doneCh)
-		v.doneCh = make(chan struct{})
-		if v.gone || v.want == v.done {
+		v.markReadyLocked()
+		if v.gone || !v.again {
 			v.running = false
 			v.mu.Unlock()
 			if gone {
@@ -303,6 +304,7 @@ func (g *Gateway) rebuildLoop(ctx context.Context, v *view) {
 			}
 			return
 		}
+		v.again = false
 		v.mu.Unlock()
 	}
 }
@@ -367,7 +369,7 @@ func (g *Gateway) rebuild(ctx context.Context, v *view) (gone bool) {
 				continue
 			}
 			sig, _ := json.Marshal(def)
-			routes[def.Name] = route{serverID: gr.id, server: gr.name, tool: t.Name, sig: string(sig)}
+			routes[def.Name] = route{serverID: gr.id, server: gr.name, tool: t.Name, sig: gr.id + "\x00" + string(sig)}
 			defs[def.Name] = def
 		}
 	}
@@ -473,7 +475,7 @@ wait:
 			got[r.i] = true
 			if r.err != nil {
 				log.Printf("mcp gateway: %s: tools/list: %v (serving cached tools)", grants[r.i].name, r.err)
-				tools[r.i] = cachedTools(grants[r.i].cache)
+				tools[r.i] = cachedTools(grants[r.i].name, grants[r.i].cache)
 				incomplete = true
 				continue
 			}
@@ -485,17 +487,33 @@ wait:
 	for i, ok := range got {
 		if !ok {
 			log.Printf("mcp gateway: %s: tools/list did not return (serving cached tools)", grants[i].name)
-			tools[i] = cachedTools(grants[i].cache)
+			tools[i] = cachedTools(grants[i].name, grants[i].cache)
 			incomplete = true
 		}
 	}
 	return tools, incomplete
 }
 
-func cachedTools(raw string) []*mcp.Tool {
+func cachedTools(server, raw string) []*mcp.Tool {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
 	var ts []*mcp.Tool
-	json.Unmarshal([]byte(raw), &ts)
+	if err := json.Unmarshal([]byte(raw), &ts); err != nil {
+		log.Printf("mcp gateway: %s: unreadable tools_cache: %v", server, err)
+		return nil
+	}
 	return ts
+}
+
+// parseToolList decodes a disabled_tools column ("" = none).
+func parseToolList(raw string) ([]string, error) {
+	var ts []string
+	if strings.TrimSpace(raw) == "" {
+		return ts, nil
+	}
+	err := json.Unmarshal([]byte(raw), &ts)
+	return ts, err
 }
 
 // forward returns the handler of one gateway tool: it re-checks access
@@ -514,7 +532,7 @@ func (g *Gateway) forward(v *view, rt route) mcp.ToolHandler {
 		start := time.Now()
 		res, err := g.m.Call(ctx, rt.serverID, rt.tool, req.Params.Arguments)
 		success := err == nil && res != nil && !res.IsError
-		g.d.Activity.Add(ctx, activity.KindMCPCall, rt.server+toolSep+rt.tool, callMessage(success),
+		g.d.Activity.Add(context.WithoutCancel(ctx), activity.KindMCPCall, rt.server+toolSep+rt.tool, callMessage(success),
 			map[string]any{"server": rt.server, "tool": rt.tool, "owner": label,
 				"durationMs": time.Since(start).Milliseconds(), "ok": success})
 		if err != nil {
@@ -563,8 +581,13 @@ func (g *Gateway) grants(ctx context.Context, o owner) (string, []grant, map[str
 		}
 		hidden := map[string]bool{}
 		for _, raw := range []string{serverDisabled, clientDisabled} {
-			var ts []string
-			json.Unmarshal([]byte(raw), &ts)
+			ts, err := parseToolList(raw)
+			if err != nil {
+				// Fail closed: without a readable disabled list we cannot
+				// tell which tools are allowed, so serve none of them.
+				log.Printf("mcp gateway: %s: unreadable disabled_tools for %s, not serving it: %v", name, o.key(), err)
+				return
+			}
 			for _, t := range ts {
 				hidden[t] = true
 			}
