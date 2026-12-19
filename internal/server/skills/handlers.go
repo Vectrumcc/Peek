@@ -1,0 +1,341 @@
+package skills
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/johannSo/ai-head/internal/server/activity"
+	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/ai-head/internal/server/httpx"
+)
+
+const maxUpload = 20 << 20
+
+type handler struct {
+	d *deps.Deps
+	s *Service
+}
+
+// Mount registers the skill routes; mount behind RequireSession + CSRF.
+// Task 6 adds the git routes next to these.
+func Mount(r chi.Router, d *deps.Deps) *Service {
+	h := handler{d: d, s: NewService(d)}
+	r.Get("/api/skills", h.list)
+	r.Post("/api/skills", h.create)
+	r.Get("/api/skills/{id}", h.get)
+	r.Patch("/api/skills/{id}", h.patch)
+	r.Delete("/api/skills/{id}", h.delete)
+	r.Get("/api/skills/{id}/files", h.files)
+	r.Get("/api/skills/{id}/file", h.file)
+	r.Put("/api/skills/{id}/files", h.putFiles)
+	r.Get("/api/skills/{id}/versions", h.versions)
+	return h.s
+}
+
+func (h handler) fail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		httpx.Error(w, 404, "not found")
+	case errors.Is(err, ErrExists):
+		httpx.Error(w, 409, "a skill with this name already exists")
+	case errors.Is(err, ErrReadOnly):
+		httpx.Error(w, 409, "git skills are read-only")
+	default:
+		var inv InvalidError
+		if errors.As(err, &inv) {
+			httpx.Error(w, 400, inv.Error())
+			return
+		}
+		httpx.Error(w, 500, "internal error")
+	}
+}
+
+func (h handler) list(w http.ResponseWriter, r *http.Request) {
+	out, err := h.s.List(r.Context())
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, out)
+}
+
+func (h handler) get(w http.ResponseWriter, r *http.Request) {
+	sk, err := h.s.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, sk)
+}
+
+func (h handler) create(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		h.upload(w, r)
+		return
+	}
+	var b struct {
+		Name        string            `json:"name"`
+		Description string            `json:"description"`
+		Files       map[string]string `json:"files"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+	if err := httpx.Decode(r, &b); err != nil {
+		httpx.Error(w, 400, "invalid request body")
+		return
+	}
+	if !ValidName(b.Name) {
+		httpx.Error(w, 400, "invalid skill name: use lowercase letters, digits and dashes")
+		return
+	}
+	files, err := inlineFiles(b.Files)
+	if err != nil {
+		httpx.Error(w, 400, err.Error())
+		return
+	}
+	if _, ok := files["SKILL.md"]; !ok {
+		files["SKILL.md"] = File{Data: DefaultSkillMD(b.Name, b.Description), Mode: 0o644}
+	}
+	sk, err := h.s.Create(r.Context(), CreateParams{Name: b.Name, SourceType: SourceInline}, files)
+	h.created(w, sk, err)
+}
+
+func (h handler) created(w http.ResponseWriter, sk *Skill, err error) {
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 201, sk)
+}
+
+func inlineFiles(in map[string]string) (map[string]File, error) {
+	out := map[string]File{}
+	if len(in) > MaxFiles {
+		return nil, errors.New("too many files")
+	}
+	var total int
+	for p, c := range in {
+		name, err := cleanPath(p)
+		if err != nil {
+			return nil, err
+		}
+		total += len(c)
+		if total > MaxTotalBytes {
+			return nil, errors.New("skill too large")
+		}
+		out[name] = File{Data: []byte(c), Mode: 0o644}
+	}
+	return out, nil
+}
+
+func (h handler) upload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload+(1<<20))
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		httpx.Error(w, 400, "invalid upload")
+		return
+	}
+	f, _, err := r.FormFile("file")
+	if err != nil {
+		httpx.Error(w, 400, "missing file field")
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxUpload+1))
+	if err != nil || len(data) > maxUpload {
+		httpx.Error(w, 400, "upload too large (max 20 MiB)")
+		return
+	}
+	files, err := ReadArchive(data)
+	if err != nil {
+		httpx.Error(w, 400, err.Error())
+		return
+	}
+	md, ok := files["SKILL.md"]
+	if !ok {
+		httpx.Error(w, 400, "SKILL.md is required at the archive root")
+		return
+	}
+	name, _, err := ParseFrontmatter(md.Data)
+	if err != nil {
+		httpx.Error(w, 400, err.Error())
+		return
+	}
+	sk, err := h.s.Create(r.Context(), CreateParams{Name: name, SourceType: SourceUpload}, files)
+	h.created(w, sk, err)
+}
+
+func (h handler) editable(w http.ResponseWriter, r *http.Request) (*Skill, bool) {
+	sk, err := h.s.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		h.fail(w, err)
+		return nil, false
+	}
+	if sk.SourceType == SourceGit {
+		h.fail(w, ErrReadOnly)
+		return nil, false
+	}
+	return sk, true
+}
+
+func (h handler) patch(w http.ResponseWriter, r *http.Request) {
+	sk, ok := h.editable(w, r)
+	if !ok {
+		return
+	}
+	var b struct {
+		Description *string `json:"description"`
+	}
+	if err := httpx.Decode(r, &b); err != nil || b.Description == nil {
+		httpx.Error(w, 400, "invalid request body")
+		return
+	}
+	files, err := h.s.CurrentFiles(r.Context(), sk)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	md, err := SetDescription(files["SKILL.md"].Data, *b.Description)
+	if err != nil {
+		httpx.Error(w, 400, err.Error())
+		return
+	}
+	files["SKILL.md"] = File{Data: md, Mode: files["SKILL.md"].Mode}
+	h.save(w, r, sk, files)
+}
+
+func (h handler) save(w http.ResponseWriter, r *http.Request, sk *Skill, files map[string]File) {
+	if _, changed, err := h.s.SaveVersion(r.Context(), sk.ID, files); err != nil {
+		h.fail(w, err)
+		return
+	} else if changed {
+		h.d.Activity.Add(r.Context(), activity.KindSkill, sk.Name, "Skill edited", map[string]any{"skillId": sk.ID})
+	}
+	out, err := h.s.Get(r.Context(), sk.ID)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, out)
+}
+
+func (h handler) delete(w http.ResponseWriter, r *http.Request) {
+	if err := h.s.Delete(r.Context(), chi.URLParam(r, "id")); err != nil {
+		h.fail(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (h handler) files(w http.ResponseWriter, r *http.Request) {
+	sk, err := h.s.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	list, err := h.s.FileList(r.Context(), sk)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, list)
+}
+
+func (h handler) file(w http.ResponseWriter, r *http.Request) {
+	sk, err := h.s.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	p, err := cleanPath(r.URL.Query().Get("path"))
+	if err != nil {
+		httpx.Error(w, 400, "invalid path")
+		return
+	}
+	files, err := h.s.CurrentFiles(r.Context(), sk)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	f, ok := files[p]
+	if !ok {
+		httpx.Error(w, 404, "file not found")
+		return
+	}
+	if bytes.IndexByte(f.Data, 0) >= 0 {
+		httpx.Error(w, 415, "binary file")
+		return
+	}
+	httpx.JSON(w, 200, map[string]string{"path": p, "content": string(f.Data)})
+}
+
+func (h handler) putFiles(w http.ResponseWriter, r *http.Request) {
+	sk, ok := h.editable(w, r)
+	if !ok {
+		return
+	}
+	var b struct {
+		Files map[string]*string `json:"files"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+		httpx.Error(w, 400, "invalid request body")
+		return
+	}
+	files, err := h.s.CurrentFiles(r.Context(), sk)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	for p, c := range b.Files {
+		name, err := cleanPath(p)
+		if err != nil {
+			httpx.Error(w, 400, err.Error())
+			return
+		}
+		if c == nil {
+			delete(files, name)
+			continue
+		}
+		mode := files[name].Mode // keeps the executable bit of existing files
+		if _, existed := files[name]; !existed {
+			mode = 0o644
+		}
+		files[name] = File{Data: []byte(*c), Mode: mode}
+	}
+	if err := checkSkillMD(files, sk.Name); err != nil {
+		httpx.Error(w, 400, err.Error())
+		return
+	}
+	if len(files) > MaxFiles {
+		httpx.Error(w, 400, "too many files")
+		return
+	}
+	var total int
+	for _, f := range files {
+		total += len(f.Data)
+	}
+	if total > MaxTotalBytes {
+		httpx.Error(w, 400, "skill too large")
+		return
+	}
+	h.save(w, r, sk, files)
+}
+
+func (h handler) versions(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if _, err := h.s.Get(r.Context(), id); err != nil {
+		h.fail(w, err)
+		return
+	}
+	out, err := h.s.Versions(r.Context(), id)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, out)
+}

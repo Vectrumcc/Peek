@@ -11,6 +11,7 @@ import (
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/devices"
 	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/ai-head/internal/server/skills"
 	"github.com/johannSo/ai-head/internal/version"
 )
 
@@ -35,6 +36,7 @@ func buildRouter(d *deps.Deps) http.Handler {
 		devices.MountSession(s, d)
 		activity.MountSession(s, d.Activity)
 		assign.Mount(s, d) // profiles, matrices, assignments
+		skills.Mount(s, d)
 		// Later tasks mount session (UI) routes here (e.g. devices.Mount(s, d)).
 	})
 
