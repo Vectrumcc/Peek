@@ -20,7 +20,7 @@ import (
 // Layout: feature packages import only internal/server/deps (never package
 // server) and expose Mount(r chi.Router, d *deps.Deps). server imports them
 // and decides which router group each is mounted on.
-func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager) http.Handler {
+func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Handler {
 	r := chi.NewRouter()
 
 	r.Group(func(pub chi.Router) {
@@ -40,6 +40,7 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager) http.Handler {
 		assign.Mount(s, d) // profiles, matrices, assignments
 		skills.Mount(s, d)
 		mcpgw.Mount(s, d, mcpMgr)
+		mcpgw.MountClients(s, d, gw)
 		// Later tasks mount session (UI) routes here (e.g. devices.Mount(s, d)).
 	})
 
@@ -49,8 +50,11 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager) http.Handler {
 		agent.Mount(a, d)
 	})
 
-	// Gateway (/mcp) and AI-proxy (/v1) groups are added by later tasks with
-	// their own auth middleware.
+	// MCP gateway: its own bearer auth (aih_mcp_ / aih_cli_), no cookie/CSRF.
+	r.Handle("/mcp", gw)
+	r.Handle("/mcp/", gw)
+
+	// The AI-proxy (/v1) group is added by a later task with its own auth.
 
 	r.NotFound(spaHandler(d.Cfg.DistFS))
 	return r

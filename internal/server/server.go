@@ -22,6 +22,7 @@ import (
 type Server struct {
 	*deps.Deps
 	MCP     *mcpgw.Manager // upstream MCP connections, shared by UI routes and gateway
+	Gateway *mcpgw.Gateway // /mcp endpoint
 	handler http.Handler
 }
 
@@ -42,7 +43,8 @@ func New(cfg Config) (*Server, error) {
 		Events: events.New(), Activity: activity.New(db)}
 	d.PublicURL = func(r *http.Request) string { return publicURL(cfg, r) }
 	m := mcpgw.NewManager(d)
-	return &Server{Deps: d, MCP: m, handler: buildRouter(d, m)}, nil
+	gw := mcpgw.NewGateway(d, m)
+	return &Server{Deps: d, MCP: m, Gateway: gw, handler: buildRouter(d, m, gw)}, nil
 }
 
 func publicURL(cfg Config, r *http.Request) string {
@@ -61,6 +63,7 @@ func (s *Server) Handler() http.Handler { return s.handler }
 // Run serves until ctx is cancelled, then shuts down gracefully and closes the DB.
 func (s *Server) Run(ctx context.Context) error {
 	srv := &http.Server{Addr: s.Cfg.Addr, Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
+	srv.RegisterOnShutdown(s.Gateway.Close) // end gateway SSE streams so Shutdown can finish
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	defer s.DB.SQL.Close()
