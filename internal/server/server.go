@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/ai-head/internal/server/events"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
 
@@ -33,7 +35,8 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	d := &deps.Deps{Cfg: cfg, DB: db, Box: crypto.Box{Key: key}}
+	d := &deps.Deps{Cfg: cfg, DB: db, Box: crypto.Box{Key: key},
+		Events: events.New(), Activity: activity.New(db)}
 	d.PublicURL = func(r *http.Request) string { return publicURL(cfg, r) }
 	return &Server{Deps: d, handler: buildRouter(d)}, nil
 }
@@ -57,6 +60,10 @@ func (s *Server) Run(ctx context.Context) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	defer s.DB.SQL.Close()
+	pctx, stopPrune := context.WithCancel(ctx)
+	pruned := make(chan struct{})
+	go func() { defer close(pruned); s.Activity.RunPruner(pctx) }()
+	defer func() { stopPrune(); <-pruned }()
 	select {
 	case err := <-errc:
 		return err

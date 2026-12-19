@@ -5,8 +5,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/auth"
 	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/ai-head/internal/server/devices"
 	"github.com/johannSo/ai-head/internal/server/httpx"
 	"github.com/johannSo/ai-head/internal/version"
 )
@@ -22,17 +24,27 @@ func buildRouter(d *deps.Deps) http.Handler {
 			httpx.JSON(w, 200, map[string]string{"version": version.Version})
 		})
 		auth.MountPublic(pub, d)
+		devices.MountPublic(pub, d) // /api/device/code, /api/device/token
 		// Later tasks mount public routes here (e.g. install.Mount(pub, d)).
 	})
 
 	r.Group(func(s chi.Router) {
 		s.Use(auth.RequireSession(d), auth.CSRF)
 		auth.MountSession(s, d)
+		devices.MountSession(s, d)
+		activity.MountSession(s, d.Activity)
 		// Later tasks mount session (UI) routes here (e.g. devices.Mount(s, d)).
 	})
 
-	// Device-bearer (agent), gateway (/mcp) and AI-proxy (/v1) groups are added
-	// by later tasks with their own auth middleware.
+	// Device-bearer (agent) group: bearer aih_dev_ token, no cookie/CSRF.
+	r.Group(func(a chi.Router) {
+		a.Use(auth.RequireDevice(d))
+		devices.MountAgent(a, d)
+		// Task 7 mounts the rest of /api/agent/* here (agent.Mount(a, d)).
+	})
+
+	// Gateway (/mcp) and AI-proxy (/v1) groups are added by later tasks with
+	// their own auth middleware.
 
 	r.NotFound(spaHandler(d.Cfg.DistFS))
 	return r

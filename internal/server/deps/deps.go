@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"net/http"
 
+	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/crypto"
+	"github.com/johannSo/ai-head/internal/server/events"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
 
@@ -20,10 +22,12 @@ type Config struct {
 	DistFS       fs.FS // built SPA root (contains index.html); may be nil
 }
 
-// Deps is shared by every feature package. Task 3 adds Events and Activity.
+// Deps is shared by every feature package.
 type Deps struct {
 	Cfg       Config
 	DB        *store.DB
 	Box       crypto.Box
 	PublicURL func(*http.Request) string
+	Events    *events.Hub
+	Activity  *activity.Log
 }

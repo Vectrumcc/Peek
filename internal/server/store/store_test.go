@@ -17,9 +17,10 @@ func TestMigrationsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.SQL.Close()
+	files, _ := migrationsFS.ReadDir("migrations")
 	var n int
-	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("n=%d err=%v", n, err)
+	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil || n != len(files) {
+		t.Fatalf("n=%d want %d err=%v", n, len(files), err)
 	}
 }
 
