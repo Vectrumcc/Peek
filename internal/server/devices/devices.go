@@ -161,5 +161,6 @@ func (s *Service) Revoke(ctx context.Context, id string) error {
 		return err
 	}
 	s.activity.Add(ctx, activity.KindDevice, d.Name, "Device revoked", map[string]any{"deviceId": id})
+	s.hub.Notify(id) // lets open SSE streams notice the revocation and end
 	return nil
 }

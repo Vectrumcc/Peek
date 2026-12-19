@@ -6,6 +6,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
+	"github.com/johannSo/ai-head/internal/server/agent"
 	"github.com/johannSo/ai-head/internal/server/assign"
 	"github.com/johannSo/ai-head/internal/server/auth"
 	"github.com/johannSo/ai-head/internal/server/deps"
@@ -43,8 +44,7 @@ func buildRouter(d *deps.Deps) http.Handler {
 	// Device-bearer (agent) group: bearer aih_dev_ token, no cookie/CSRF.
 	r.Group(func(a chi.Router) {
 		a.Use(auth.RequireDevice(d))
-		devices.MountAgent(a, d)
-		// Task 7 mounts the rest of /api/agent/* here (agent.Mount(a, d)).
+		agent.Mount(a, d)
 	})
 
 	// Gateway (/mcp) and AI-proxy (/v1) groups are added by later tasks with

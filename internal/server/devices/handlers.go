@@ -174,11 +174,3 @@ func MountSession(r chi.Router, d *deps.Deps) {
 		w.WriteHeader(http.StatusAccepted)
 	})
 }
-
-// MountAgent registers device-bearer routes owned by this package; mount
-// behind auth.RequireDevice. Task 7 adds the rest of /api/agent/*.
-func MountAgent(r chi.Router, _ *deps.Deps) {
-	r.Get("/api/agent/ping", func(w http.ResponseWriter, req *http.Request) {
-		httpx.JSON(w, 200, map[string]string{"deviceId": FromContext(req.Context()).ID})
-	})
-}

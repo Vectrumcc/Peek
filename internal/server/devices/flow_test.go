@@ -197,13 +197,13 @@ func TestRevokedDevice401(t *testing.T) {
 
 	// The agent route group is mounted by Task 7; exercise RequireDevice via a
 	// temporary probe handler through the server's exported hook.
-	if r, _ := e.do("GET", "/api/agent/ping", "", bearer, false); r.StatusCode != 200 {
+	if r, _ := e.do("GET", "/api/agent/state", "", bearer, false); r.StatusCode != 200 {
 		t.Fatalf("authed ping = %d", r.StatusCode)
 	}
-	if r, _ := e.do("GET", "/api/agent/ping", "", map[string]string{"Authorization": "Bearer aih_dev_bogus"}, false); r.StatusCode != 401 {
+	if r, _ := e.do("GET", "/api/agent/state", "", map[string]string{"Authorization": "Bearer aih_dev_bogus"}, false); r.StatusCode != 401 {
 		t.Fatalf("bogus = %d", r.StatusCode)
 	}
-	if r, _ := e.do("GET", "/api/agent/ping", "", nil, false); r.StatusCode != 401 {
+	if r, _ := e.do("GET", "/api/agent/state", "", nil, false); r.StatusCode != 401 {
 		t.Fatalf("no auth = %d", r.StatusCode)
 	}
 	if _, err := e.s.DB.SQL.Exec(`INSERT INTO assignments(id,scope_kind,scope_id,harness,item_kind,item_id,effect) VALUES('a','device',?,'codex','skill','s','include')`, tr.DeviceID); err != nil {
@@ -212,7 +212,7 @@ func TestRevokedDevice401(t *testing.T) {
 	if r, _ := e.do("DELETE", "/api/devices/"+tr.DeviceID, "", nil, true); r.StatusCode != 204 {
 		t.Fatalf("delete = %d", r.StatusCode)
 	}
-	if r, _ := e.do("GET", "/api/agent/ping", "", bearer, false); r.StatusCode != 401 {
+	if r, _ := e.do("GET", "/api/agent/state", "", bearer, false); r.StatusCode != 401 {
 		t.Fatalf("revoked = %d", r.StatusCode)
 	}
 	var n int
