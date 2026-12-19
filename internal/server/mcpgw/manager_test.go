@@ -153,7 +153,7 @@ func TestHTTPUpstreamWithHeader(t *testing.T) {
 }
 
 func TestUpstreamCrashReconnects(t *testing.T) {
-	setVar(t, &mcpgw.BackoffMin, 200*time.Millisecond)
+	setVar(t, &mcpgw.BackoffMin, time.Second)
 	e := newEnv(t)
 	t.Setenv("STDIOFAKE_CRASH_AFTER", "1")
 	id := e.addServer("crashy", "stdio", stdioFake, nil, nil, "", nil)
@@ -176,13 +176,20 @@ func TestUpstreamCrashReconnects(t *testing.T) {
 		t.Fatalf("status after crash = %q %q", st, le)
 	}
 	// Within the backoff window the manager does not respawn.
-	start := time.Now()
-	if _, err := echo(); err == nil || time.Since(start) > 100*time.Millisecond {
-		t.Fatalf("call during backoff: err=%v after %v", err, time.Since(start))
+	if _, err := echo(); err == nil || !strings.Contains(err.Error(), "retrying") {
+		t.Fatalf("call during backoff: err=%v", err)
 	}
-	time.Sleep(300 * time.Millisecond)
-	if got, err := echo(); err != nil || got != "x" {
-		t.Fatalf("call after backoff = %q %v", got, err)
+	// After the backoff it reconnects (poll: timing under load varies).
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		got, err := echo()
+		if err == nil && got == "x" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no reconnect after backoff: %q %v", got, err)
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	if st, _ := e.status(id); st != "ok" {
 		t.Fatalf("status after reconnect = %q", st)

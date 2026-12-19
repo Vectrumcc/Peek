@@ -302,10 +302,13 @@ func (u *upstream) refresh(ctx context.Context) ([]*mcp.Tool, error) {
 	u.tools = tools
 	changed := string(raw) != u.cacheJSON
 	u.cacheJSON = string(raw)
+	if changed {
+		// Under u.mu so a concurrent close (Reload) cannot be overwritten.
+		u.m.saveTools(u.cfg.ID, string(raw))
+	}
 	u.setStatusLocked(StatusOK, "")
 	u.mu.Unlock()
 	if changed {
-		u.m.saveTools(u.cfg.ID, string(raw))
 		u.m.fire(u.cfg.ID)
 	}
 	return tools, nil
@@ -388,17 +391,23 @@ func (u *upstream) connected() bool {
 	return u.session != nil
 }
 
-// close shuts the upstream down for good (synchronously).
-func (u *upstream) close() {
+// detach marks the upstream closed (no further DB writes, no new sessions)
+// and returns its live session, if any, for the caller to close.
+func (u *upstream) detach() *mcp.ClientSession {
 	u.mu.Lock()
+	defer u.mu.Unlock()
 	u.closed = true
 	cs := u.session
 	u.session = nil
 	if u.idle != nil {
 		u.idle.Stop()
 	}
-	u.mu.Unlock()
-	if cs != nil {
+	return cs
+}
+
+// close shuts the upstream down for good (synchronously).
+func (u *upstream) close() {
+	if cs := u.detach(); cs != nil {
 		cs.Close()
 	}
 }

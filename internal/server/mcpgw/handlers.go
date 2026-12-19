@@ -272,14 +272,20 @@ func validate(rec *record) string {
 	default:
 		return `transport must be "stdio" or "http"`
 	}
-	for k := range rec.Env {
+	for k, v := range rec.Env {
 		if k == "" || strings.ContainsAny(k, "=\x00") {
 			return "invalid environment variable name"
 		}
+		if v == Masked {
+			return "env " + k + ": masked value has no stored secret"
+		}
 	}
-	for k := range rec.Headers {
+	for k, v := range rec.Headers {
 		if k == "" || strings.ContainsAny(k, ": \r\n") {
 			return "invalid header name"
+		}
+		if v == Masked {
+			return "header " + k + ": masked value has no stored secret"
 		}
 	}
 	return ""
@@ -413,13 +419,10 @@ func (h handler) create(w http.ResponseWriter, r *http.Request) {
 func mergeSecrets(stored, sent map[string]string) map[string]string {
 	out := make(map[string]string, len(sent))
 	for k, v := range sent {
-		if v == Masked {
-			if old, ok := stored[k]; ok {
-				out[k] = old
-			}
-			continue
+		if old, ok := stored[k]; ok && v == Masked {
+			v = old
 		}
-		out[k] = v
+		out[k] = v // an unmatched masked value is left for validate to reject
 	}
 	return out
 }
@@ -454,6 +457,7 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
+	normalize(rec) // so before/after compare like with like
 	before := connKey(rec)
 	set := func(dst *string, v *string) {
 		if v != nil {
@@ -492,16 +496,20 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	if connKey(rec) != before {
-		// The cached tools/status describe the old config.
-		rec.Status, rec.LastError = StatusUnknown, ""
-	}
 	args, _ := json.Marshal(rec.Args)
 	rec.UpdatedAt = time.Now().UnixMilli()
-	_, err = h.d.DB.SQL.ExecContext(ctx, `UPDATE mcp_servers SET name=?, mode=?, transport=?, command=?, args=?, env_enc=?,
- url=?, headers_enc=?, enabled=?, status=?, last_error=?, updated_at=? WHERE id=?`,
-		rec.Name, rec.Mode, rec.Transport, rec.Command, string(args), envEnc, rec.URL, hdrEnc, rec.Enabled,
-		rec.Status, rec.LastError, rec.UpdatedAt, rec.ID)
+	q := `UPDATE mcp_servers SET name=?, mode=?, transport=?, command=?, args=?, env_enc=?, url=?, headers_enc=?,
+ enabled=?, updated_at=?`
+	qargs := []any{rec.Name, rec.Mode, rec.Transport, rec.Command, string(args), envEnc, rec.URL, hdrEnc,
+		rec.Enabled, rec.UpdatedAt}
+	if connKey(rec) != before {
+		// The cached tools/status describe the old config. Otherwise leave
+		// them alone: the manager may have updated them since we read the row.
+		rec.Status, rec.LastError, rec.ToolsCache = StatusUnknown, "", "[]"
+		q += `, status=?, last_error=?, tools_cache=?`
+		qargs = append(qargs, rec.Status, rec.LastError, rec.ToolsCache)
+	}
+	_, err = h.d.DB.SQL.ExecContext(ctx, q+` WHERE id=?`, append(qargs, rec.ID)...)
 	if isUnique(err) {
 		err = errExists
 	}
@@ -522,8 +530,13 @@ func (h handler) delete(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	// Notify while the assignment rows still identify the devices.
-	assign.NotifyItem(ctx, h.d, assign.KindMCP, rec.ID)
+	// Collect devices while the assignment rows still identify them; notify
+	// after commit so they see the server gone.
+	devs, err := assign.DevicesWithItem(ctx, h.d.DB, assign.KindMCP, rec.ID)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
 	tx, err := h.d.DB.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		h.fail(w, err)
@@ -543,6 +556,9 @@ func (h handler) delete(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(); err != nil {
 		h.fail(w, err)
 		return
+	}
+	for _, dev := range devs {
+		h.d.Events.Notify(dev)
 	}
 	h.m.Reload(rec.ID)
 	h.d.Activity.Add(ctx, activity.KindMCP, rec.Name, "MCP server deleted", map[string]any{"mcpId": rec.ID})
@@ -566,7 +582,11 @@ func (h handler) test(w http.ResponseWriter, r *http.Request) {
 	}
 	tools, err := h.m.Refresh(ctx, rec.ID)
 	if err != nil {
-		h.d.Activity.Add(ctx, activity.KindMCP, rec.Name, "MCP server test failed: "+err.Error(), map[string]any{"mcpId": rec.ID})
+		// A transition into status=error is already logged by the manager;
+		// log here only when the server was failing before.
+		if normStatus(rec.Status) == StatusError {
+			h.d.Activity.Add(ctx, activity.KindMCP, rec.Name, "MCP server test failed: "+err.Error(), map[string]any{"mcpId": rec.ID})
+		}
 		httpx.Error(w, 502, err.Error())
 		return
 	}

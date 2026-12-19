@@ -1,10 +1,13 @@
 package mcpgw_test
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/johannSo/ai-head/internal/server/mcpgw"
 )
 
 type mcpJSON struct {
@@ -181,6 +184,8 @@ func TestMCPValidation(t *testing.T) {
 		`{"name":"a","mode":"remote","transport":"http"}`,
 		`{"name":"a","mode":"weird","transport":"stdio","command":"x"}`,
 		`{"name":"a","mode":"remote","transport":"sse","url":"http://x"}`,
+		`{"name":"a","mode":"local","transport":"stdio","command":"x","env":{"K":"••••"}}`,
+		`{"name":"a","mode":"local","transport":"http","url":"http://x","headers":{"H":"••••"}}`,
 	} {
 		e.json("POST", "/api/mcp", body, 400, nil)
 	}
@@ -190,6 +195,7 @@ func TestMCPValidation(t *testing.T) {
 	e.json("PATCH", "/api/mcp/"+c.ID, `{"name":"aihead"}`, 400, nil)
 	e.json("PATCH", "/api/mcp/"+c.ID, `{"transport":"http"}`, 400, nil) // http needs url
 	e.json("PATCH", "/api/mcp/nope", `{"enabled":false}`, 404, nil)
+	e.json("PATCH", "/api/mcp/"+c.ID, `{"env":{"NEW":"••••"}}`, 400, nil) // masked without stored secret
 	// local servers are never tested by the hub
 	e.json("POST", "/api/mcp/"+c.ID+"/test", ``, 409, nil)
 }
@@ -281,5 +287,110 @@ func TestPatchDisableNotifiesDevices(t *testing.T) {
 	case <-ch:
 	case <-time.After(2 * time.Second):
 		t.Fatal("device not notified on disable")
+	}
+}
+
+func TestPatchTakesEffectOnNextCall(t *testing.T) {
+	url := httpUpstream(t, "Bearer up-secret")
+	e := newEnv(t)
+	m := e.s.MCP
+	ctx := context.Background()
+	getenv := func(id string) (string, error) {
+		r, err := m.Call(ctx, id, "getenv", json.RawMessage(`{"name":"FOO"}`))
+		if err != nil {
+			return "", err
+		}
+		return resultText(t, r), nil
+	}
+
+	// stdio: env change replaces the live process.
+	var s mcpJSON
+	e.json("POST", "/api/mcp", jsonStr(map[string]any{"name": "fake", "transport": "stdio", "command": stdioFake,
+		"env": map[string]string{"FOO": "one"}}), 201, &s)
+	if got, err := getenv(s.ID); err != nil || got != "one" {
+		t.Fatalf("before patch = %q %v", got, err)
+	}
+	if !m.Connected(s.ID) {
+		t.Fatal("expected a live session")
+	}
+	var g mcpJSON
+	e.json("PATCH", "/api/mcp/"+s.ID, `{"env":{"FOO":"two"}}`, 200, &g)
+	if g.Status != "unknown" || len(g.Tools) != 0 {
+		t.Fatalf("patch response status=%q tools=%v", g.Status, g.Tools)
+	}
+	if got, err := getenv(s.ID); err != nil || got != "two" {
+		t.Fatalf("after patch = %q %v", got, err)
+	}
+
+	// A rename does not touch status/tools.
+	if st, _ := e.status(s.ID); st != "ok" {
+		t.Fatalf("status = %q", st)
+	}
+	e.json("PATCH", "/api/mcp/"+s.ID, `{"name":"fake2"}`, 200, &g)
+	if g.Status != "ok" || len(g.Tools) == 0 {
+		t.Fatalf("rename reset status=%q tools=%v", g.Status, g.Tools)
+	}
+
+	// http: header and URL changes take effect.
+	var h mcpJSON
+	e.json("POST", "/api/mcp", jsonStr(map[string]any{"name": "web", "transport": "http", "url": url,
+		"headers": map[string]string{"Authorization": "Bearer wrong"}}), 201, &h)
+	echo := func() error {
+		_, err := m.Call(ctx, h.ID, "echo", json.RawMessage(`{"text":"x"}`))
+		return err
+	}
+	if echo() == nil {
+		t.Fatal("wrong header should fail")
+	}
+	e.json("PATCH", "/api/mcp/"+h.ID, `{"headers":{"Authorization":"Bearer up-secret"}}`, 200, nil)
+	if err := echo(); err != nil {
+		t.Fatalf("after header patch: %v", err)
+	}
+	e.json("PATCH", "/api/mcp/"+h.ID, jsonStr(map[string]string{"url": strings.Replace(url, "/mcp", "/other", 1)}), 200, nil)
+	if err := echo(); err != nil {
+		t.Fatalf("after url patch: %v", err) // the fake serves any path
+	}
+	e.json("PATCH", "/api/mcp/"+h.ID, `{"url":"http://127.0.0.1:1/mcp"}`, 200, nil)
+	if echo() == nil {
+		t.Fatal("old URL still in use after patch")
+	}
+
+	// Disable while calls are in flight: once PATCH returns, no stale
+	// upstream may survive.
+	for i := 0; i < 10; i++ {
+		e.json("PATCH", "/api/mcp/"+s.ID, `{"enabled":true}`, 200, nil)
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					m.Call(ctx, s.ID, "echo", json.RawMessage(`{"text":"x"}`))
+				}
+			}
+		}()
+		time.Sleep(5 * time.Millisecond)
+		e.json("PATCH", "/api/mcp/"+s.ID, `{"enabled":false}`, 200, nil)
+		if _, err := m.Call(ctx, s.ID, "echo", nil); err != mcpgw.ErrDisabled {
+			close(stop)
+			<-done
+			t.Fatalf("iteration %d: call after disable err = %v", i, err)
+		}
+		close(stop)
+		<-done
+	}
+}
+
+func TestFailedTestLogsOnce(t *testing.T) {
+	e := newEnv(t)
+	id := e.addServer("broken", "stdio", "/nonexistent/aihead-test", nil, nil, "", nil)
+	e.json("POST", "/api/mcp/"+id+"/test", ``, 502, nil)
+	var n int
+	e.s.DB.SQL.QueryRow(`SELECT COUNT(*) FROM activity WHERE kind='mcp'`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("activity entries = %d, want 1", n)
 	}
 }

@@ -34,13 +34,14 @@ type Manager struct {
 	mu        sync.Mutex
 	closed    bool
 	ups       map[string]*upstream
+	gens      map[string]uint64 // bumped by Reload; guards get against stale loads
 	listeners []func(serverID string)
 }
 
 // NewManager creates a manager reading mcp_servers from d.DB. Close it on shutdown.
 func NewManager(d *deps.Deps) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{d: d, ctx: ctx, cancel: cancel, ups: map[string]*upstream{}}
+	return &Manager{d: d, ctx: ctx, cancel: cancel, ups: map[string]*upstream{}, gens: map[string]uint64{}}
 }
 
 // OnToolsChanged registers fn, called (synchronously, must not block) with a
@@ -120,12 +121,16 @@ func (m *Manager) Reload(serverID string) {
 		m.mu.Unlock()
 		return
 	}
+	m.gens[serverID]++
 	u := m.ups[serverID]
 	delete(m.ups, serverID)
 	m.mu.Unlock()
 	if u != nil {
-		if !m.bg(func(context.Context) { u.close() }) {
-			u.close()
+		// Mark closed synchronously so in-flight work on the old upstream
+		// cannot persist status/tools over the new config; the session
+		// itself (process exit, HTTP teardown) closes in the background.
+		if cs := u.detach(); cs != nil {
+			m.closeSession(cs)
 		}
 	}
 	m.fire(serverID)
@@ -170,32 +175,52 @@ func (m *Manager) closeSession(cs *mcp.ClientSession) {
 }
 
 // get returns the upstream for serverID, loading its config on first use.
+// testHookAfterLoad, if set, runs in get between reading the row and
+// installing the upstream (tests use it to inject a concurrent Reload).
+var testHookAfterLoad func(id string)
+
+// A Reload between reading the row and installing the upstream bumps the
+// server's generation; the stale load is then discarded and retried.
 func (m *Manager) get(ctx context.Context, id string) (*upstream, error) {
-	m.mu.Lock()
-	if m.closed {
+	for {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return nil, ErrClosed
+		}
+		if u := m.ups[id]; u != nil {
+			m.mu.Unlock()
+			return u, nil
+		}
+		gen := m.gens[id]
 		m.mu.Unlock()
-		return nil, ErrClosed
-	}
-	if u := m.ups[id]; u != nil {
+
+		u, err := m.load(ctx, id)
+		if testHookAfterLoad != nil {
+			testHookAfterLoad(id)
+		}
+
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return nil, ErrClosed
+		}
+		if m.gens[id] != gen {
+			m.mu.Unlock()
+			continue // reloaded meanwhile: the row we read may be stale
+		}
+		if err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		if cur := m.ups[id]; cur != nil {
+			m.mu.Unlock()
+			return cur, nil
+		}
+		m.ups[id] = u
 		m.mu.Unlock()
 		return u, nil
 	}
-	m.mu.Unlock()
-
-	u, err := m.load(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		return nil, ErrClosed
-	}
-	if cur := m.ups[id]; cur != nil {
-		return cur, nil
-	}
-	m.ups[id] = u
-	return u, nil
 }
 
 func (m *Manager) load(ctx context.Context, id string) (*upstream, error) {
