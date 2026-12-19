@@ -7,6 +7,7 @@ import (
 
 	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/agent"
+	"github.com/johannSo/ai-head/internal/server/aiproxy"
 	"github.com/johannSo/ai-head/internal/server/assign"
 	"github.com/johannSo/ai-head/internal/server/auth"
 	"github.com/johannSo/ai-head/internal/server/deps"
@@ -41,6 +42,7 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Ha
 		skills.Mount(s, d)
 		mcpgw.Mount(s, d, mcpMgr)
 		mcpgw.MountClients(s, d, gw)
+		aiproxy.Mount(s, d) // providers, models, keys, usage
 		// Later tasks mount session (UI) routes here (e.g. devices.Mount(s, d)).
 	})
 
@@ -54,7 +56,8 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Ha
 	r.Handle("/mcp", gw)
 	r.Handle("/mcp/", gw)
 
-	// The AI-proxy (/v1) group is added by a later task with its own auth.
+	// AI proxy: its own key auth (aih_key_ via Bearer or x-api-key), no cookie/CSRF.
+	aiproxy.MountProxy(r, d)
 
 	r.NotFound(spaHandler(d.Cfg.DistFS))
 	return r
