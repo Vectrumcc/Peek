@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/devices"
 	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/ai-head/internal/server/mcpgw"
 	"github.com/johannSo/ai-head/internal/server/skills"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
@@ -28,8 +28,6 @@ import (
 var pingEvery = 25 * time.Second
 
 const maxImportBytes = 64 << 20
-
-var mcpNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
 
 // Mount registers /api/agent/* routes; mount behind auth.RequireDevice.
 func Mount(r chi.Router, d *deps.Deps) {
@@ -265,12 +263,14 @@ func (h *handlers) importItems(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) createLocalMCP(r *http.Request, e protocol.MCPEntry) (created bool, reason string, err error) {
 	ctx := r.Context()
-	if !mcpNameRe.MatchString(e.Name) {
-		return false, "invalid name", nil
+	if err := mcpgw.CheckName(e.Name); err != nil {
+		return false, err.Error(), nil // "invalid name" | "reserved name"
 	}
 	switch {
 	case e.Type == "stdio" && e.Command != "":
+		e.URL, e.Headers = "", nil
 	case e.Type == "http" && e.URL != "":
+		e.Command, e.Args, e.Env = "", nil, nil
 	default:
 		return false, "invalid entry", nil
 	}
@@ -297,10 +297,6 @@ func (h *handlers) createLocalMCP(r *http.Request, e protocol.MCPEntry) (created
 	}
 	args, _ := json.Marshal(append([]string{}, e.Args...))
 	now := time.Now().UnixMilli()
-	if e.Type == "http" {
-		e.Command = ""
-		args = []byte("[]")
-	}
 	_, err = h.d.DB.SQL.ExecContext(ctx, `INSERT INTO mcp_servers(id,name,mode,transport,command,args,env_enc,url,headers_enc,created_at,updated_at)
 VALUES(?,?,'local',?,?,?,?,?,?,?,?)`, store.NewID(), e.Name, e.Type, e.Command, string(args), envEnc, e.URL, hdrEnc, now, now)
 	if err != nil {

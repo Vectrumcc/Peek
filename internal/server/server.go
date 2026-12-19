@@ -14,12 +14,14 @@ import (
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/events"
+	"github.com/johannSo/ai-head/internal/server/mcpgw"
 	"github.com/johannSo/ai-head/internal/server/skills"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
 
 type Server struct {
 	*deps.Deps
+	MCP     *mcpgw.Manager // upstream MCP connections, shared by UI routes and gateway
 	handler http.Handler
 }
 
@@ -39,7 +41,8 @@ func New(cfg Config) (*Server, error) {
 	d := &deps.Deps{Cfg: cfg, DB: db, Box: crypto.Box{Key: key},
 		Events: events.New(), Activity: activity.New(db)}
 	d.PublicURL = func(r *http.Request) string { return publicURL(cfg, r) }
-	return &Server{Deps: d, handler: buildRouter(d)}, nil
+	m := mcpgw.NewManager(d)
+	return &Server{Deps: d, MCP: m, handler: buildRouter(d, m)}, nil
 }
 
 func publicURL(cfg Config, r *http.Request) string {
@@ -61,6 +64,7 @@ func (s *Server) Run(ctx context.Context) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	defer s.DB.SQL.Close()
+	defer s.MCP.Close() // before the DB closes
 	pctx, stopPrune := context.WithCancel(ctx)
 	pruned := make(chan struct{})
 	go func() { defer close(pruned); s.Activity.RunPruner(pctx) }()

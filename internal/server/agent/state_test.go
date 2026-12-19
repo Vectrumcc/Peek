@@ -315,8 +315,10 @@ func TestImportSkipsExisting(t *testing.T) {
 		MCPs: []protocol.ImportMCP{
 			{Harness: "claude-code", Entry: protocol.MCPEntry{Name: "taken", Type: "stdio", Command: "x"}},
 			{Harness: "claude-code", Entry: protocol.MCPEntry{Name: "newone", Type: "stdio", Command: "npx", Args: []string{"a"}, Env: map[string]string{"K": "v"}}},
-			{Harness: "codex", Entry: protocol.MCPEntry{Name: "web", Type: "http", URL: "https://w/mcp", Headers: map[string]string{"A": "b"}}},
+			{Harness: "codex", Entry: protocol.MCPEntry{Name: "web", Type: "http", URL: "https://w/mcp", Headers: map[string]string{"A": "b"},
+				Env: map[string]string{"STRAY": "env"}}},
 			{Harness: "codex", Entry: protocol.MCPEntry{Name: "Bad Name", Type: "stdio", Command: "x"}},
+			{Harness: "codex", Entry: protocol.MCPEntry{Name: "aihead", Type: "http", URL: "https://hub/mcp"}},
 		},
 	}
 	b, _ := json.Marshal(req)
@@ -330,8 +332,9 @@ func TestImportSkipsExisting(t *testing.T) {
 		len(res.MCPsCreated) != 2 || res.MCPsCreated[0] != "newone" || res.MCPsCreated[1] != "web" {
 		t.Fatalf("created = %+v", res)
 	}
-	want := map[string]bool{"skill have: exists": true, "mcp taken: exists": true, "mcp Bad Name: invalid name": true}
-	if len(res.Skipped) != 3 {
+	want := map[string]bool{"skill have: exists": true, "mcp taken: exists": true, "mcp Bad Name: invalid name": true,
+		"mcp aihead: reserved name": true}
+	if len(res.Skipped) != 4 {
 		t.Fatalf("skipped = %v", res.Skipped)
 	}
 	for _, s := range res.Skipped {
@@ -351,5 +354,11 @@ func TestImportSkipsExisting(t *testing.T) {
 	e.assignItem("claude-code", "mcp", id, "")
 	if m := e.state().Harnesses[protocol.ClaudeCode].MCP; len(m) != 1 || m[0].Env["K"] != "v" {
 		t.Fatalf("state mcp = %+v", m)
+	}
+	// env of an http entry is dropped (headers of stdio entries likewise)
+	var envEnc string
+	e.s.DB.SQL.QueryRow(`SELECT env_enc FROM mcp_servers WHERE name='web'`).Scan(&envEnc)
+	if envEnc != "" {
+		t.Fatalf("http entry kept env: %q", envEnc)
 	}
 }

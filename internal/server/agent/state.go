@@ -20,7 +20,7 @@ import (
 )
 
 // GatewayName is the name of the gateway entry written into harnesses.
-const GatewayName = "aihead"
+const GatewayName = mcpgw.ReservedName
 
 // BuildState computes the desired state of a device. publicURL is the hub's
 // externally visible root URL (no trailing slash).
