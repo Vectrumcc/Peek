@@ -6,6 +6,8 @@ package deps
 import (
 	"io/fs"
 	"net/http"
+	"net/netip"
+	"strings"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/crypto"
@@ -22,6 +24,28 @@ type Config struct {
 	SecretKeyHex string
 	BinDir       string // dir with aihead-linux-{amd64,arm64} (AIHEAD_BIN_DIR, default /app/bin)
 	DistFS       fs.FS  // built SPA root (contains index.html); may be nil
+	// TrustedProxies (AIHEAD_TRUSTED_PROXIES): reverse proxies whose
+	// X-Forwarded-For is believed when deriving the client IP.
+	TrustedProxies []netip.Prefix
+}
+
+// ParseTrustedProxies reads a comma-separated list of CIDRs and/or IPs.
+// Invalid entries are returned in bad and skipped.
+func ParseTrustedProxies(s string) (out []netip.Prefix, bad []string) {
+	for _, f := range strings.Split(s, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p.Masked())
+		} else if a, err := netip.ParseAddr(f); err == nil {
+			out = append(out, netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+		} else {
+			bad = append(bad, f)
+		}
+	}
+	return out, bad
 }
 
 // Deps is shared by every feature package.

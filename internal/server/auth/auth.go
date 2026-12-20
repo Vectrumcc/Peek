@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -190,14 +191,47 @@ func (l *limiter) fail(ip string) {
 	l.fails[ip] = append(l.fails[ip], now)
 }
 
-// clientIP uses the connection's remote address only; X-Forwarded-For is
-// client-controlled unless a trusted proxy sets it, so it is ignored.
-func clientIP(r *http.Request) string {
+// ClientIP is the connection's remote address, unless that address is a
+// trusted proxy: then X-Forwarded-For is walked from the right and the first
+// hop that is not itself a trusted proxy is the client. X-Forwarded-For is
+// client-controlled, so it is never believed from anyone else.
+func ClientIP(r *http.Request, trusted []netip.Prefix) string {
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		h = r.RemoteAddr
+	}
+	if !isTrusted(h, trusted) {
+		return h
+	}
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop := strings.TrimSpace(hops[i])
+		a, err := netip.ParseAddr(hop)
+		if err != nil {
+			return h // malformed chain: fall back to the proxy itself
+		}
+		if !isTrusted(hop, trusted) {
+			return a.Unmap().String()
+		}
 	}
 	return h
+}
+
+func isTrusted(ip string, trusted []netip.Prefix) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	for _, p := range trusted {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 func isSecure(r *http.Request) bool {
@@ -254,7 +288,7 @@ func MountPublic(r chi.Router, d *deps.Deps) {
 		httpx.JSON(w, 201, map[string]string{"username": strings.TrimSpace(c.Username)})
 	})
 	r.Post("/api/auth/login", func(w http.ResponseWriter, req *http.Request) {
-		ip := clientIP(req)
+		ip := ClientIP(req, d.Cfg.TrustedProxies)
 		if svc.rl.blocked(ip) {
 			w.Header().Set("Retry-After", "60")
 			httpx.Error(w, 429, ErrRateLimited.Error())
