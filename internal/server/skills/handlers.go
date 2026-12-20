@@ -355,6 +355,7 @@ func (h handler) versions(w http.ResponseWriter, r *http.Request) {
 type gitSource struct {
 	URL   string   `json:"url"`
 	Ref   string   `json:"ref"`
+	Token string   `json:"token"` // optional access token for private repos
 	Paths []string `json:"paths"`
 }
 
@@ -364,7 +365,7 @@ func (h handler) gitScan(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, "invalid request body")
 		return
 	}
-	found, err := Scan(r.Context(), b.URL, b.Ref)
+	found, err := Scan(r.Context(), b.URL, b.Ref, b.Token)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -378,7 +379,7 @@ func (h handler) gitImport(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, "invalid request body")
 		return
 	}
-	created, skipped, err := h.s.ImportGit(r.Context(), b.URL, b.Ref, b.Paths)
+	created, skipped, err := h.s.ImportGit(r.Context(), b.URL, b.Ref, b.Token, b.Paths)
 	if err != nil {
 		h.fail(w, err)
 		return

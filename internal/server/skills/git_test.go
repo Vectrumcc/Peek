@@ -62,7 +62,7 @@ func TestScanFindsNestedSkills(t *testing.T) {
 		"nofront/SKILL.md":          "# no frontmatter\n",
 		"Fallback_Dir/SKILL.md":     "---\ndescription: d\n---\nbody\n",
 	})
-	found, err := skills.Scan(context.Background(), url, "")
+	found, err := skills.Scan(context.Background(), url, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +84,11 @@ func TestScanFindsNestedSkills(t *testing.T) {
 func TestScanBadURLError(t *testing.T) {
 	ctx := context.Background()
 	for _, u := range []string{"", "ftp://x/y", "git@github.com:a/b.git", "/etc/passwd", "file:///nonexistent/repo-xyz"} {
-		if _, err := skills.Scan(ctx, u, ""); err == nil {
+		if _, err := skills.Scan(ctx, u, "", ""); err == nil {
 			t.Errorf("Scan(%q) succeeded", u)
 		}
 	}
-	if _, err := skills.Scan(ctx, "https://example.com/x.git", "--upload-pack=evil"); err == nil {
+	if _, err := skills.Scan(ctx, "https://example.com/x.git", "--upload-pack=evil", ""); err == nil {
 		t.Error("bad ref accepted")
 	}
 }

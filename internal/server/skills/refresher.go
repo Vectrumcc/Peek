@@ -3,6 +3,7 @@ package skills
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
@@ -24,16 +25,59 @@ type Skipped struct {
 	Reason string `json:"reason"`
 }
 
-// ImportGit clones url once and creates one git skill per path.
-func (s *Service) ImportGit(ctx context.Context, url, ref string, paths []string) (created []*Skill, skipped []Skipped, err error) {
+// sealAuth encrypts credentials for skills.git_auth_enc ("" for none).
+func (s *Service) sealAuth(auth *GitAuth) (string, error) {
+	if auth == nil {
+		return "", nil
+	}
+	b, err := json.Marshal(auth)
+	if err != nil {
+		return "", err
+	}
+	return s.d.Box.Seal(b)
+}
+
+func (s *Service) openAuth(enc string) (*GitAuth, error) {
+	if enc == "" {
+		return nil, nil
+	}
+	b, err := s.d.Box.Open(enc)
+	if err != nil {
+		return nil, err
+	}
+	var a GitAuth
+	if err := json.Unmarshal(b, &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+// ImportGit clones rawURL once and creates one git skill per path.
+// Credentials (in rawURL's userinfo or given as token) are stored sealed,
+// never in git_url; new credentials also replace those of the other skills
+// from the same remote.
+func (s *Service) ImportGit(ctx context.Context, rawURL, ref, token string, paths []string) (created []*Skill, skipped []Skipped, err error) {
 	if len(paths) == 0 {
 		return nil, nil, InvalidError("no paths given")
 	}
-	dir, cleanup, err := cloneRepo(ctx, url, ref)
+	url, auth, err := SplitGitURL(rawURL, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	authEnc, err := s.sealAuth(auth)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir, cleanup, err := cloneRepo(ctx, url, ref, auth)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer cleanup()
+	if authEnc != "" {
+		if _, err := s.d.DB.SQL.ExecContext(ctx, `UPDATE skills SET git_auth_enc=? WHERE source_type='git' AND git_url=?`, authEnc, url); err != nil {
+			return nil, nil, err
+		}
+	}
 	created, skipped = []*Skill{}, []Skipped{}
 	seen := map[string]bool{}
 	for _, raw := range paths {
@@ -65,7 +109,8 @@ func (s *Service) ImportGit(ctx context.Context, url, ref string, paths []string
 			skipped = append(skipped, Skipped{rel, err.Error()})
 			continue
 		}
-		sk, err := s.Create(ctx, CreateParams{Name: name, SourceType: SourceGit, GitURL: url, GitRef: ref, GitSub: rel, LenientName: true}, files)
+		sk, err := s.Create(ctx, CreateParams{Name: name, SourceType: SourceGit, GitURL: url, GitRef: ref, GitSub: rel,
+			GitAuthEnc: authEnc, LenientName: true}, files)
 		switch {
 		case errors.Is(err, ErrExists):
 			skipped = append(skipped, Skipped{rel, "name exists"})
@@ -82,24 +127,36 @@ func (s *Service) ImportGit(ctx context.Context, url, ref string, paths []string
 // it. It returns the clone error, if any; per-skill outcomes are stored in
 // skills.last_checked_at / last_error.
 func (s *Service) RefreshGroup(ctx context.Context, url, ref string) error {
-	rows, err := s.d.DB.SQL.QueryContext(ctx, `SELECT id FROM skills WHERE source_type='git' AND git_url=? AND COALESCE(git_ref,'')=?`, url, ref)
+	rows, err := s.d.DB.SQL.QueryContext(ctx, `SELECT id, git_auth_enc FROM skills WHERE source_type='git' AND git_url=? AND COALESCE(git_ref,'')=?`, url, ref)
 	if err != nil {
 		return err
 	}
 	var ids []string
+	authEnc := ""
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, enc string
+		if err := rows.Scan(&id, &enc); err != nil {
 			rows.Close()
 			return err
 		}
 		ids = append(ids, id)
+		if authEnc == "" {
+			authEnc = enc
+		}
 	}
 	rows.Close()
 	if len(ids) == 0 {
 		return nil
 	}
-	dir, cleanup, cerr := cloneRepo(ctx, url, ref)
+	auth, aerr := s.openAuth(authEnc)
+	if aerr != nil {
+		aerr = errors.New("stored git credentials cannot be decrypted")
+		for _, id := range ids {
+			s.markChecked(ctx, id, aerr.Error())
+		}
+		return aerr
+	}
+	dir, cleanup, cerr := cloneRepo(ctx, url, ref, auth)
 	if cerr != nil {
 		for _, id := range ids {
 			s.markChecked(ctx, id, cerr.Error())
@@ -203,6 +260,40 @@ func (s *Service) RefreshAll(ctx context.Context) {
 			log.Printf("skills: git refresh %s: %v", g.url, err)
 		}
 	}
+}
+
+// MigrateGitCredentials moves credentials embedded in stored git URLs (rows
+// written before they were split out) into sealed git_auth_enc.
+func (s *Service) MigrateGitCredentials(ctx context.Context) error {
+	rows, err := s.d.DB.SQL.QueryContext(ctx, `SELECT id, git_url FROM skills WHERE source_type='git' AND git_url LIKE '%@%'`)
+	if err != nil {
+		return err
+	}
+	type row struct{ id, url string }
+	var todo []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.url); err != nil {
+			rows.Close()
+			return err
+		}
+		todo = append(todo, r)
+	}
+	rows.Close()
+	for _, r := range todo {
+		clean, auth, err := SplitGitURL(r.url, "")
+		if err != nil || auth == nil {
+			continue
+		}
+		enc, err := s.sealAuth(auth)
+		if err != nil {
+			return err
+		}
+		if _, err := s.d.DB.SQL.ExecContext(ctx, `UPDATE skills SET git_url=?, git_auth_enc=? WHERE id=?`, clean, enc, r.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Refresher periodically refreshes git skills.

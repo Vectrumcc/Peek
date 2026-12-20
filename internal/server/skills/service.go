@@ -57,18 +57,20 @@ type FileInfo struct {
 
 // Skill is the JSON shape of a skill.
 type Skill struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Description   string `json:"description"`
-	SourceType    string `json:"sourceType"`
-	GitURL        string `json:"gitUrl"`
-	GitRef        string `json:"gitRef"`
-	GitSubpath    string `json:"gitSubpath"`
-	CurrentHash   string `json:"currentHash"`
-	LastCheckedAt int64  `json:"lastCheckedAt"`
-	LastError     string `json:"lastError"`
-	UpdatedAt     int64  `json:"updatedAt"`
-	UsedOn        int    `json:"usedOn"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	SourceType  string `json:"sourceType"`
+	GitURL      string `json:"gitUrl"` // never contains credentials
+	// HasCredentials: sealed git credentials are stored for the remote.
+	HasCredentials bool   `json:"hasCredentials"`
+	GitRef         string `json:"gitRef"`
+	GitSubpath     string `json:"gitSubpath"`
+	CurrentHash    string `json:"currentHash"`
+	LastCheckedAt  int64  `json:"lastCheckedAt"`
+	LastError      string `json:"lastError"`
+	UpdatedAt      int64  `json:"updatedAt"`
+	UsedOn         int    `json:"usedOn"`
 }
 
 // Version is one stored version of a skill.
@@ -78,14 +80,14 @@ type Version struct {
 	CreatedAt int64  `json:"createdAt"`
 }
 
-const skillSelect = `SELECT id, name, description, source_type, COALESCE(git_url,''), COALESCE(git_ref,''),
+const skillSelect = `SELECT id, name, description, source_type, COALESCE(git_url,''), git_auth_enc<>'', COALESCE(git_ref,''),
  COALESCE(git_subpath,''), COALESCE(current_hash,''), COALESCE(last_checked_at,0), COALESCE(last_error,''), updated_at FROM skills`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanSkill(r rowScanner) (*Skill, error) {
 	var s Skill
-	err := r.Scan(&s.ID, &s.Name, &s.Description, &s.SourceType, &s.GitURL, &s.GitRef, &s.GitSubpath,
+	err := r.Scan(&s.ID, &s.Name, &s.Description, &s.SourceType, &s.GitURL, &s.HasCredentials, &s.GitRef, &s.GitSubpath,
 		&s.CurrentHash, &s.LastCheckedAt, &s.LastError, &s.UpdatedAt)
 	return &s, err
 }
@@ -140,6 +142,7 @@ func (s *Service) List(ctx context.Context) ([]*Skill, error) {
 type CreateParams struct {
 	Name, SourceType       string
 	GitURL, GitRef, GitSub string
+	GitAuthEnc             string // sealed GitAuth JSON, "" for none
 	// LenientName skips the SKILL.md name == skill name check (git imports
 	// may fall back to the folder name); SKILL.md must still exist.
 	LenientName bool
@@ -160,9 +163,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams, files map[string]F
 	}
 	id := store.NewID()
 	now := time.Now().UnixMilli()
-	_, err := s.d.DB.SQL.ExecContext(ctx, `INSERT INTO skills(id,name,description,source_type,git_url,git_ref,git_subpath,created_at,updated_at)
-VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?)`,
-		id, p.Name, "", p.SourceType, p.GitURL, p.GitRef, p.GitSub, now, now)
+	_, err := s.d.DB.SQL.ExecContext(ctx, `INSERT INTO skills(id,name,description,source_type,git_url,git_ref,git_subpath,git_auth_enc,created_at,updated_at)
+VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?,?)`,
+		id, p.Name, "", p.SourceType, p.GitURL, p.GitRef, p.GitSub, p.GitAuthEnc, now, now)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			return nil, ErrExists
@@ -303,14 +306,18 @@ func (s *Service) Versions(ctx context.Context, id string) ([]Version, error) {
 	return out, rows.Err()
 }
 
-// Delete removes the skill, its assignments, versions and blobs. Devices are
-// notified first, while the assignment rows still identify them.
+// Delete removes the skill, its assignments, versions and blobs. The devices
+// that have it are collected while the assignment rows still identify them,
+// and notified after the commit (so they never re-fetch the old state).
 func (s *Service) Delete(ctx context.Context, id string) error {
 	sk, err := s.Get(ctx, id)
 	if err != nil {
 		return err
 	}
-	assign.NotifyItem(ctx, s.d, "skill", id)
+	devs, err := assign.DevicesWithItem(ctx, s.d.DB, "skill", id)
+	if err != nil {
+		return err
+	}
 	tx, err := s.d.DB.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -327,6 +334,9 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	if err := tx.Commit(); err != nil {
 		return err
+	}
+	for _, dev := range devs {
+		s.d.Events.Notify(dev)
 	}
 	s.Blobs.DeleteSkill(id)
 	s.d.Activity.Add(ctx, activity.KindSkill, sk.Name, "Skill deleted", map[string]any{"skillId": id})

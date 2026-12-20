@@ -56,8 +56,71 @@ func validateGitSource(rawURL, ref string) error {
 	return nil
 }
 
-// cloneRepo shallow-clones into a fresh temp dir; the caller must call cleanup.
-func cloneRepo(ctx context.Context, rawURL, ref string) (dir string, cleanup func(), err error) {
+// GitAuth holds basic-auth credentials for an http(s) git remote. They are
+// stored sealed, never inside the URL.
+type GitAuth struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// defaultTokenUser is the username sent with a bare access token; GitHub,
+// GitLab and Gitea accept any non-empty username with a token.
+const defaultTokenUser = "x-access-token"
+
+// SplitGitURL removes userinfo from rawURL and returns it as credentials. A
+// non-empty token replaces the password (keeping a username from the URL).
+func SplitGitURL(rawURL, token string) (clean string, auth *GitAuth, err error) {
+	clean = strings.TrimSpace(rawURL)
+	token = strings.TrimSpace(token)
+	u, perr := url.Parse(clean)
+	if perr != nil || u.User == nil {
+		if token != "" {
+			if perr != nil {
+				return "", nil, InvalidError("invalid git url")
+			}
+			auth = &GitAuth{Username: defaultTokenUser, Password: token}
+		}
+		return clean, auth, nil
+	}
+	pw, _ := u.User.Password()
+	auth = &GitAuth{Username: u.User.Username(), Password: pw}
+	if token != "" {
+		auth.Password = token
+	}
+	if auth.Username == "" {
+		auth.Username = defaultTokenUser
+	}
+	if auth.Password == "" && !strings.Contains(u.User.String(), ":") {
+		// https://token@host/repo: the single userinfo part is the secret.
+		auth = &GitAuth{Username: defaultTokenUser, Password: u.User.Username()}
+	}
+	u.User = nil
+	return u.String(), auth, nil
+}
+
+// gitAuthEnv makes git answer credential requests for rawURL's scheme and
+// host only, with values passed through the environment (never argv, so
+// they do not show up in process listings or error messages).
+func gitAuthEnv(rawURL string, auth *GitAuth) []string {
+	if auth == nil {
+		return nil
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil
+	}
+	helper := `!f() { test "$1" = get || exit 0; printf 'username=%s\npassword=%s\n' "$AIHEAD_GIT_USERNAME" "$AIHEAD_GIT_PASSWORD"; }; f`
+	return []string{
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=", // drop any configured helpers
+		"GIT_CONFIG_KEY_1=credential." + u.Scheme + "://" + u.Host + ".helper", "GIT_CONFIG_VALUE_1=" + helper,
+		"AIHEAD_GIT_USERNAME=" + auth.Username, "AIHEAD_GIT_PASSWORD=" + auth.Password,
+	}
+}
+
+// cloneRepo shallow-clones into a fresh temp dir; the caller must call
+// cleanup. rawURL must not carry credentials; auth (may be nil) supplies them.
+func cloneRepo(ctx context.Context, rawURL, ref string, auth *GitAuth) (dir string, cleanup func(), err error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if err := validateGitSource(rawURL, ref); err != nil {
 		return "", nil, err
@@ -78,6 +141,7 @@ func cloneRepo(ctx context.Context, rawURL, ref string) (dir string, cleanup fun
 	cmd := exec.CommandContext(cctx, "git", args...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=/bin/true",
 		"GIT_ALLOW_PROTOCOL=https:http:file", "LC_ALL=C")
+	cmd.Env = append(cmd.Env, gitAuthEnv(rawURL, auth)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -92,7 +156,11 @@ func cloneRepo(ctx context.Context, rawURL, ref string) (dir string, cleanup fun
 		if errors.As(err, &pe) {
 			return "", nil, fmt.Errorf("git is not available: %w", err)
 		}
-		msg := strings.TrimSpace(strings.ReplaceAll(stderr.String(), rawURL, "<url>"))
+		msg := strings.ReplaceAll(stderr.String(), rawURL, "<url>")
+		if auth != nil && auth.Password != "" {
+			msg = strings.ReplaceAll(msg, auth.Password, "<redacted>")
+		}
+		msg = strings.TrimSpace(msg)
 		if i := strings.LastIndex(msg, "\n"); i >= 0 {
 			msg = strings.TrimSpace(msg[i+1:])
 		}
@@ -136,10 +204,15 @@ func skillIdentity(relPath string, skillMD []byte, repoURL string) (name, desc s
 	return name, "", nil
 }
 
-// Scan shallow-clones url (at ref, or the default branch) and lists the
-// directories holding a SKILL.md.
-func Scan(ctx context.Context, url, ref string) ([]Found, error) {
-	dir, cleanup, err := cloneRepo(ctx, url, ref)
+// Scan shallow-clones rawURL (at ref, or the default branch) and lists the
+// directories holding a SKILL.md. Credentials may be inside rawURL or given
+// as token; they are only used for the clone.
+func Scan(ctx context.Context, rawURL, ref, token string) ([]Found, error) {
+	url, auth, err := SplitGitURL(rawURL, token)
+	if err != nil {
+		return nil, err
+	}
+	dir, cleanup, err := cloneRepo(ctx, url, ref, auth)
 	if err != nil {
 		return nil, err
 	}
