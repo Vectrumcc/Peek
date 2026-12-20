@@ -37,6 +37,7 @@ func newStatusCmd(d Deps) *cobra.Command {
 			}
 			fmt.Fprintf(out, "Harnesses:  %s\n", strings.Join(hs, ", "))
 			fmt.Fprintf(out, "Last sync:  %s\n", lastSync())
+			fmt.Fprintf(out, "Pending:    %s\n", pending(c.Context(), d, cfg))
 			return nil
 		},
 	}

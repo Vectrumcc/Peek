@@ -1,0 +1,601 @@
+// Package syncer applies the hub's desired state to the local harnesses.
+//
+// Everything it installs is recorded in the manifest; items not in the
+// manifest belong to the user and are never changed or removed. A desired
+// item that collides with such a user item is reported as a conflict.
+package syncer
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/johannSo/ai-head/internal/cli/config"
+	"github.com/johannSo/ai-head/internal/cli/harness"
+	"github.com/johannSo/ai-head/internal/cli/manifest"
+	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/ai-head/internal/version"
+)
+
+// Client is the part of the hub API a sync needs (*hubclient.Client).
+type Client interface {
+	State(ctx context.Context) (protocol.DesiredState, error)
+	DownloadSkill(ctx context.Context, url string) ([]byte, error)
+	Report(ctx context.Context, r protocol.SyncReport) error
+}
+
+// Options tune a run.
+type Options struct {
+	// DryRun plans without writing anything, downloading skills or
+	// reporting to the hub.
+	DryRun bool
+	// DataDir holds the manifest, skill cache and lock; default
+	// config.DataDir().
+	DataDir string
+	// LockTimeout bounds the wait for a concurrent run; default 2 min.
+	LockTimeout time.Duration
+}
+
+func (o *Options) defaults() {
+	if o.DataDir == "" {
+		o.DataDir = config.DataDir()
+	}
+	if o.LockTimeout <= 0 {
+		o.LockTimeout = 2 * time.Minute
+	}
+}
+
+// Item kinds and actions of protocol.ItemResult.
+const (
+	KindSkill   = "skill"
+	KindMCP     = "mcp"
+	KindAIProxy = "aiproxy"
+
+	ActionInstalled = "installed"
+	ActionUpdated   = "updated"
+	ActionRemoved   = "removed"
+	ActionUnchanged = "unchanged"
+	ActionSkipped   = "skipped"
+	ActionConflict  = "conflict"
+	ActionError     = "error"
+)
+
+const (
+	msgConflict = "exists and is not managed by aihead"
+	msgProvided = "provided via ~/.claude/skills"
+)
+
+// Run syncs the detected harnesses to the hub's desired state and reports
+// the outcome to the hub. Harnesses that are no longer desired or detected
+// lose the items we installed. An unreachable hub is an error before
+// anything is written. With DryRun the planned results are returned and
+// nothing is written or reported.
+func Run(ctx context.Context, c Client, adapters []harness.Adapter, opts Options) (protocol.SyncReport, error) {
+	opts.defaults()
+	if !opts.DryRun {
+		unlock, err := lock(ctx, opts.DataDir, opts.LockTimeout)
+		if err != nil {
+			return protocol.SyncReport{}, err
+		}
+		defer unlock()
+	}
+	state, err := c.State(ctx)
+	if err != nil {
+		return protocol.SyncReport{}, fmt.Errorf("fetch desired state: %w", err)
+	}
+	m, err := manifest.Load(opts.DataDir)
+	if err != nil {
+		return protocol.SyncReport{}, err
+	}
+
+	var detected []protocol.Harness
+	for _, a := range adapters {
+		if a.Detect() {
+			detected = append(detected, a.ID())
+		}
+	}
+	r := &runner{ctx: ctx, client: c, opts: opts, m: m}
+	r.apply(adapters, state.Harnesses, detected)
+
+	rep := protocol.SyncReport{
+		Revision:   state.Revision,
+		OK:         !HasErrors(r.results),
+		Harnesses:  detected,
+		CLIVersion: version.Version,
+		Results:    r.results,
+	}
+	if rep.Harnesses == nil {
+		rep.Harnesses = []protocol.Harness{}
+	}
+	if opts.DryRun {
+		return rep, nil
+	}
+	m.Revision = state.Revision
+	m.LastSync = time.Now().UTC().Format(time.RFC3339)
+	r.save()
+	gcCache(opts.DataDir, m)
+	errs := []error{r.saveErr}
+	if err := c.Report(ctx, rep); err != nil {
+		errs = append(errs, fmt.Errorf("send sync report: %w", err))
+	}
+	return rep, errors.Join(errs...)
+}
+
+// Uninstall removes every item in the manifest from the harnesses, then
+// deletes the manifest and the skill cache. Items that fail to uninstall
+// come back as error results; they are left in place and forgotten.
+func Uninstall(ctx context.Context, adapters []harness.Adapter, opts Options) ([]protocol.ItemResult, error) {
+	opts.DryRun = false
+	opts.defaults()
+	unlock, err := lock(ctx, opts.DataDir, opts.LockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	m, err := manifest.Load(opts.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	r := &runner{ctx: ctx, opts: opts, m: m}
+	r.apply(adapters, nil, nil)
+	if err := manifest.Remove(opts.DataDir); err != nil {
+		return r.results, err
+	}
+	return r.results, os.RemoveAll(cacheRoot(opts.DataDir))
+}
+
+// HasErrors reports whether any result is an error (conflicts are not).
+func HasErrors(results []protocol.ItemResult) bool {
+	return slices.ContainsFunc(results, func(r protocol.ItemResult) bool { return r.Action == ActionError })
+}
+
+// runner carries the state of one sync.
+type runner struct {
+	ctx     context.Context
+	client  Client
+	opts    Options
+	m       *manifest.Manifest
+	results []protocol.ItemResult
+	saveErr error
+}
+
+func (r *runner) add(h protocol.Harness, kind, name, action, msg string) {
+	r.results = append(r.results, protocol.ItemResult{Harness: h, Kind: kind, Name: name, Action: action, Message: msg})
+}
+
+// save persists the manifest after every change, so an interrupted sync
+// never leaves our own items looking like the user's.
+func (r *runner) save() {
+	if r.opts.DryRun {
+		return
+	}
+	if err := r.m.Save(r.opts.DataDir); err != nil && r.saveErr == nil {
+		r.saveErr = fmt.Errorf("save manifest: %w", err)
+	}
+}
+
+// apply walks the adapters in order. A harness is synced when it is in
+// desired and detected; otherwise only our items are removed from it.
+func (r *runner) apply(adapters []harness.Adapter, desired map[protocol.Harness]protocol.HarnessState, detected []protocol.Harness) {
+	active := func(h protocol.Harness) bool {
+		_, ok := desired[h]
+		return ok && slices.Contains(detected, h)
+	}
+	// OpenCode also loads ~/.claude/skills, so skills Claude Code gets
+	// are not copied a second time.
+	viaClaude := map[string]bool{}
+	if active(protocol.ClaudeCode) {
+		for _, s := range desired[protocol.ClaudeCode].Skills {
+			viaClaude[s.Name] = true
+		}
+	}
+	for _, a := range adapters {
+		id := a.ID()
+		var hs protocol.HarnessState
+		if active(id) {
+			hs = desired[id]
+		} else if !r.manages(id) {
+			continue
+		}
+		var provided map[string]bool
+		if id == protocol.OpenCode {
+			provided = viaClaude
+		}
+		r.syncSkills(a, hs.Skills, provided)
+		r.syncMCP(a, hs.MCP)
+		r.syncAIProxy(a, hs.AIProxy)
+	}
+}
+
+func (r *runner) manages(h protocol.Harness) bool {
+	return len(r.m.Skills[h]) > 0 || len(r.m.MCP[h]) > 0 || r.m.AIProxy[h]
+}
+
+// syncSkills installs refs and removes managed skills no longer desired.
+// Skills in provided reach the harness another way: no copy of ours.
+func (r *runner) syncSkills(a harness.Adapter, refs []protocol.SkillRef, provided map[string]bool) {
+	id := a.ID()
+	want := map[string]protocol.SkillRef{}
+	for _, ref := range refs {
+		if _, dup := want[ref.Name]; !dup {
+			want[ref.Name] = ref
+		}
+	}
+	names := make([]string, 0, len(want)+len(r.m.Skills[id]))
+	for n := range want {
+		names = append(names, n)
+	}
+	for n := range r.m.Skills[id] {
+		if _, ok := want[n]; !ok {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		_, managed := r.m.Skills[id][n]
+		ref, wanted := want[n]
+		switch {
+		case wanted && provided[n] && managed:
+			r.removeSkill(a, n, msgProvided)
+		case wanted && provided[n]:
+			r.add(id, KindSkill, n, ActionUnchanged, msgProvided)
+		case wanted:
+			r.syncSkill(a, ref)
+		default:
+			r.removeSkill(a, n, "")
+		}
+	}
+}
+
+func (r *runner) syncSkill(a harness.Adapter, ref protocol.SkillRef) {
+	id := a.ID()
+	if err := checkSkillRef(ref); err != nil {
+		r.add(id, KindSkill, ref.Name, ActionError, err.Error())
+		return
+	}
+	target := filepath.Join(a.SkillsDir(), ref.Name)
+	have, managed := r.m.Skills[id][ref.Name]
+	present := exists(target)
+	action := ActionInstalled
+	switch {
+	case present && !managed:
+		r.add(id, KindSkill, ref.Name, ActionConflict, msgConflict)
+		return
+	case managed && have == ref.Hash && intact(target):
+		r.add(id, KindSkill, ref.Name, ActionUnchanged, "")
+		return
+	case managed && have != ref.Hash:
+		action = ActionUpdated
+	}
+	if r.opts.DryRun {
+		r.add(id, KindSkill, ref.Name, action, "")
+		return
+	}
+	src, err := r.cached(ref)
+	if err == nil {
+		err = installDir(src, a.SkillsDir(), ref.Name)
+	}
+	if err != nil {
+		r.add(id, KindSkill, ref.Name, ActionError, err.Error())
+		return
+	}
+	if r.m.Skills[id] == nil {
+		r.m.Skills[id] = map[string]string{}
+	}
+	r.m.Skills[id][ref.Name] = ref.Hash
+	r.save()
+	r.add(id, KindSkill, ref.Name, action, "")
+}
+
+func (r *runner) removeSkill(a harness.Adapter, name, msg string) {
+	id := a.ID()
+	if r.opts.DryRun {
+		r.add(id, KindSkill, name, ActionRemoved, msg)
+		return
+	}
+	if validSkillName(name) {
+		if err := os.RemoveAll(filepath.Join(a.SkillsDir(), name)); err != nil {
+			r.add(id, KindSkill, name, ActionError, err.Error())
+			return
+		}
+	}
+	delete(r.m.Skills[id], name)
+	r.save()
+	r.add(id, KindSkill, name, ActionRemoved, msg)
+}
+
+// syncMCP applies entries and removes owned entries no longer desired.
+func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry) {
+	id := a.ID()
+	owned := r.m.MCP[id]
+	if len(entries) == 0 && len(owned) == 0 {
+		return
+	}
+	entries = dedupeMCP(entries)
+	current, err := a.ListMCP()
+	if err != nil {
+		failed := names(entries)
+		for _, n := range owned {
+			if !slices.Contains(failed, n) {
+				failed = append(failed, n)
+			}
+		}
+		for _, n := range failed {
+			r.add(id, KindMCP, n, ActionError, err.Error())
+		}
+		return
+	}
+
+	plan := map[string]string{}
+	pending := false
+	for _, e := range entries {
+		cur, exists := current[e.Name]
+		switch {
+		case exists && !slices.Contains(owned, e.Name):
+			plan[e.Name] = ActionConflict
+		case exists && sameMCP(cur, e):
+			plan[e.Name] = ActionUnchanged
+		case exists:
+			plan[e.Name] = ActionUpdated
+		default:
+			plan[e.Name] = ActionInstalled
+		}
+		pending = pending || plan[e.Name] != ActionUnchanged
+	}
+	var removals []string
+	for _, n := range owned {
+		if _, desired := plan[n]; desired {
+			continue
+		}
+		if _, exists := current[n]; exists {
+			removals = append(removals, n)
+		}
+	}
+	sort.Strings(removals)
+
+	if r.opts.DryRun || !pending && len(removals) == 0 {
+		for _, e := range entries {
+			r.add(id, KindMCP, e.Name, plan[e.Name], conflictMsg(plan[e.Name]))
+		}
+		for _, n := range removals {
+			r.add(id, KindMCP, n, ActionRemoved, "")
+		}
+		if !r.opts.DryRun && len(owned) != len(entries) {
+			r.m.MCP[id] = names(entries) // owned names that vanished on their own
+			r.save()
+		}
+		return
+	}
+
+	var written []string
+	err = r.backup(a)
+	if err == nil {
+		written, err = a.ApplyMCP(entries, owned)
+	}
+	conflicts, other := splitConflict(err)
+	var newOwned []string
+	for _, e := range entries {
+		n := e.Name
+		switch {
+		case slices.Contains(conflicts, n):
+			r.add(id, KindMCP, n, ActionConflict, msgConflict)
+		case slices.Contains(written, n):
+			action := ActionInstalled
+			if _, existed := current[n]; existed {
+				action = ActionUpdated
+			}
+			r.add(id, KindMCP, n, action, "")
+			newOwned = append(newOwned, n)
+		case other == nil || plan[n] == ActionUnchanged:
+			// Also covers entries the adapter recognised as ours although
+			// the manifest had lost them (Codex marker block).
+			r.add(id, KindMCP, n, ActionUnchanged, "")
+			newOwned = append(newOwned, n)
+		default:
+			r.add(id, KindMCP, n, ActionError, other.Error())
+			if slices.Contains(owned, n) {
+				newOwned = append(newOwned, n)
+			}
+		}
+	}
+	for _, n := range removals {
+		if other == nil {
+			r.add(id, KindMCP, n, ActionRemoved, "")
+			continue
+		}
+		// Unknown whether this removal went through: keep owning it.
+		r.add(id, KindMCP, n, ActionError, other.Error())
+		newOwned = append(newOwned, n)
+	}
+	r.m.MCP[id] = newOwned
+	r.save()
+}
+
+func conflictMsg(action string) string {
+	if action == ActionConflict {
+		return msgConflict
+	}
+	return ""
+}
+
+func names(entries []protocol.MCPEntry) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = e.Name
+	}
+	return out
+}
+
+// dedupeMCP keeps the first entry per name, sorted by name.
+func dedupeMCP(entries []protocol.MCPEntry) []protocol.MCPEntry {
+	seen := map[string]bool{}
+	var out []protocol.MCPEntry
+	for _, e := range entries {
+		if !seen[e.Name] {
+			seen[e.Name] = true
+			out = append(out, e)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// splitConflict separates the *ConflictError names from other failures in
+// an adapter error.
+func splitConflict(err error) (conflicts []string, other error) {
+	if err == nil {
+		return nil, nil
+	}
+	parts := []error{err}
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		parts = j.Unwrap()
+	}
+	var rest []error
+	for _, e := range parts {
+		var ce *harness.ConflictError
+		if errors.As(e, &ce) {
+			conflicts = append(conflicts, ce.Names...)
+			continue
+		}
+		rest = append(rest, e)
+	}
+	return conflicts, errors.Join(rest...)
+}
+
+func sameMCP(a, b protocol.MCPEntry) bool {
+	norm := func(e protocol.MCPEntry) protocol.MCPEntry {
+		e.Name = ""
+		if len(e.Args) == 0 {
+			e.Args = nil
+		}
+		if len(e.Env) == 0 {
+			e.Env = nil
+		}
+		if len(e.Headers) == 0 {
+			e.Headers = nil
+		}
+		return e
+	}
+	return reflect.DeepEqual(norm(a), norm(b))
+}
+
+// syncAIProxy sets or removes the AI-proxy settings.
+func (r *runner) syncAIProxy(a harness.Adapter, cfg *protocol.AIProxyConfig) {
+	id := a.ID()
+	managed := r.m.AIProxy[id]
+	name := harness.AIProxyItem
+	if cfg == nil && !managed {
+		return
+	}
+	if r.opts.DryRun {
+		// The current settings are not readable through the adapter, so a
+		// rotated key shows up as unchanged here.
+		switch {
+		case cfg == nil:
+			r.add(id, KindAIProxy, name, ActionRemoved, "")
+		case managed:
+			r.add(id, KindAIProxy, name, ActionUnchanged, "")
+		default:
+			r.add(id, KindAIProxy, name, ActionInstalled, "")
+		}
+		return
+	}
+	before := fingerprint(a.ConfigFiles())
+	err := r.backup(a)
+	if err == nil {
+		err = a.SetAIProxy(cfg)
+	}
+	var ce *harness.ConflictError
+	switch {
+	case errors.As(err, &ce):
+		r.add(id, KindAIProxy, name, ActionConflict, msgConflict)
+		r.m.AIProxy[id] = false
+	case err != nil:
+		r.add(id, KindAIProxy, name, ActionError, err.Error())
+		return
+	case cfg == nil:
+		r.add(id, KindAIProxy, name, ActionRemoved, "")
+		r.m.AIProxy[id] = false
+	case !managed:
+		r.add(id, KindAIProxy, name, ActionInstalled, "")
+		r.m.AIProxy[id] = true
+	case !reflect.DeepEqual(before, fingerprint(a.ConfigFiles())):
+		r.add(id, KindAIProxy, name, ActionUpdated, "")
+	default:
+		r.add(id, KindAIProxy, name, ActionUnchanged, "")
+	}
+	r.save()
+}
+
+// fingerprint captures the config files' contents to detect a rewrite.
+func fingerprint(files []string) map[string]string {
+	out := map[string]string{}
+	for _, f := range files {
+		if b, err := os.ReadFile(f); err == nil {
+			out[f] = string(b)
+		}
+	}
+	return out
+}
+
+// backup copies each existing config file of a to <file>.aihead.bak once,
+// before our first write to it. The first backup is the user's original
+// and is never overwritten.
+func (r *runner) backup(a harness.Adapter) error {
+	for _, f := range a.ConfigFiles() {
+		if slices.Contains(r.m.BackedUp, f) {
+			continue
+		}
+		bak := f + ".aihead.bak"
+		if !exists(bak) {
+			data, err := os.ReadFile(f)
+			if errors.Is(err, os.ErrNotExist) {
+				continue // nothing to preserve yet; back up once it exists
+			}
+			if err != nil {
+				return fmt.Errorf("back up %s: %w", f, err)
+			}
+			mode := os.FileMode(0o600)
+			if st, err := os.Stat(f); err == nil {
+				mode = st.Mode().Perm()
+			}
+			if err := writeFileAtomic(bak, data, mode); err != nil {
+				return fmt.Errorf("back up %s: %w", f, err)
+			}
+		}
+		r.m.BackedUp = append(r.m.BackedUp, f)
+		r.save()
+	}
+	return nil
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func exists(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
+}

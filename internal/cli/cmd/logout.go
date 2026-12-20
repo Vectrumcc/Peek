@@ -24,10 +24,12 @@ func newLogoutCmd(d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if d.PreLogout != nil {
-				if err := d.PreLogout(c.Context(), cfg); err != nil {
-					return err
-				}
+			pre := d.PreLogout
+			if pre == nil {
+				pre = uninstallAll(out, d)
+			}
+			if err := pre(c.Context(), cfg); err != nil {
+				return err
 			}
 			if err := config.Remove(); err != nil {
 				return err

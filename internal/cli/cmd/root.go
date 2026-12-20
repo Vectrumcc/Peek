@@ -11,23 +11,27 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/johannSo/ai-head/internal/cli/config"
+	"github.com/johannSo/ai-head/internal/cli/harness"
 	"github.com/johannSo/ai-head/internal/cli/login"
 	"github.com/johannSo/ai-head/internal/protocol"
 	"github.com/johannSo/ai-head/internal/version"
 )
 
-// Deps are the replaceable collaborators of the commands; later tasks fill
-// the hooks in (sync, daemon, adapters).
+// Deps are the replaceable collaborators of the commands. Nil hooks get
+// the default behaviour: PostLogin runs a first sync, PreLogout removes
+// everything aihead installed, Adapters uses the real machine.
 type Deps struct {
 	Detect    func() []protocol.Harness
 	PostLogin func(ctx context.Context, o login.PostLoginOptions) error
 	PreLogout func(ctx context.Context, c config.Config) error
+	Adapters  func() ([]harness.Adapter, error)
 }
 
 // DefaultDeps returns the production wiring.
 func DefaultDeps() Deps {
 	return Deps{
-		Detect: detectHarnesses,
+		Detect:   detectHarnesses,
+		Adapters: defaultAdapters,
 	}
 }
 
@@ -50,7 +54,7 @@ func NewRoot(d Deps) *cobra.Command {
 	}
 	root.PersistentFlags().BoolVar(&loginAlias, "login", false, "alias for `aihead login`")
 	addLoginFlags(root, &lo)
-	root.AddCommand(newLoginCmd(d), newLogoutCmd(d), newStatusCmd(d), newVersionCmd())
+	root.AddCommand(newLoginCmd(d), newLogoutCmd(d), newStatusCmd(d), newSyncCmd(d), newVersionCmd())
 	return root
 }
 
