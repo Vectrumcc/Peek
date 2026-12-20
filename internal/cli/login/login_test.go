@@ -198,3 +198,24 @@ func TestLoginToleratesTransientPollErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReloginWarnsAboutOldDevice(t *testing.T) {
+	isolate(t)
+	srv, _, _ := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "aih_dev_new", DeviceID: "d2", DeviceName: "laptop-2"})
+	run := func() string {
+		var out bytes.Buffer
+		if err := Run(context.Background(), Options{Server: srv.URL}, Deps{Out: &out, PollEvery: 10 * time.Millisecond}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if s := run(); strings.Contains(s, "already logged in") {
+		t.Fatalf("first login warned:\n%s", s)
+	}
+	if err := config.Save(config.Config{Server: srv.URL, Token: "aih_dev_old", DeviceID: "d1", DeviceName: "old-box"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := run(); !strings.Contains(s, "registers a new device") || !strings.Contains(s, `delete the old one (old-box)`) {
+		t.Fatalf("re-login output:\n%s", s)
+	}
+}

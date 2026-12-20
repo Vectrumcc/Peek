@@ -54,13 +54,20 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 	if d.Hostname == nil {
 		d.Hostname = os.Hostname
 	}
-	if opts.Server == "" {
-		if c, err := config.Load(); err == nil {
-			opts.Server = c.Server
-			if opts.CAFile == "" {
-				opts.CAFile = c.CAFile
-			}
+	prev, prevErr := config.Load()
+	if opts.Server == "" && prevErr == nil {
+		opts.Server = prev.Server
+		if opts.CAFile == "" {
+			opts.CAFile = prev.CAFile
 		}
+	}
+	if prevErr == nil && prev.Token != "" {
+		name := prev.DeviceName
+		if name == "" {
+			name = prev.DeviceID
+		}
+		fmt.Fprintf(d.Out, "Note: this machine is already logged in as device %q. Logging in again registers a new device;\n"+
+			"delete the old one (%s) on the hub's Devices page afterwards.\n", name, name)
 	}
 	if opts.Server == "" {
 		return errors.New("--server is required")
