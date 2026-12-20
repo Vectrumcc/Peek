@@ -1,4 +1,6 @@
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+# On an exact tag vX.Y.Z the version is X.Y.Z; any other commit is a dev build
+# (0.0.0-dev+<sha>) that never offers or takes CLI self-updates.
+VERSION ?= $(shell t=$$(git describe --tags --exact-match 2>/dev/null) && expr "$$t" : 'v\{0,1\}\(.*\)' || echo "0.0.0-dev+$$(git rev-parse --short HEAD 2>/dev/null || echo unknown)")
 LDFLAGS := -X github.com/johannSo/ai-head/internal/version.Version=$(VERSION)
 
 .PHONY: test web build dev docker

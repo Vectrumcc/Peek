@@ -93,8 +93,9 @@ func Update(ctx context.Context, dl Downloader, latest string) (bool, error) {
 }
 
 // Newer reports whether latest is a newer version than current. A leading
-// "v" is ignored; "dev", empty or unparsable versions never update. A
-// pre-release is older than its release.
+// "v" is ignored; "dev", dev builds ("X.Y.Z-dev...", e.g. 0.0.0-dev+abc123),
+// empty or unparsable versions never update. A pre-release is older than its
+// release.
 func Newer(current, latest string) bool {
 	c, ok1 := parse(current)
 	l, ok2 := parse(latest)
@@ -124,6 +125,9 @@ func parse(s string) (ver, bool) {
 		s = s[:i]
 	}
 	if i := strings.IndexByte(s, '-'); i >= 0 {
+		if strings.HasPrefix(s[i+1:], "dev") {
+			return ver{}, false
+		}
 		v.pre = true
 		s = s[:i]
 	}

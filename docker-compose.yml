@@ -1,6 +1,9 @@
 services:
   aihead:
-    build: .
+    build:
+      context: .
+      args:
+        VERSION: ${AIHEAD_VERSION:-0.1.0}
     image: ai-head:local
     restart: unless-stopped
     ports:

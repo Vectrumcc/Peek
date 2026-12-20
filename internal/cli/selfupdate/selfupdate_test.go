@@ -95,6 +95,7 @@ func TestNewer(t *testing.T) {
 		{"2.0.0", "1.9.9", false}, {"dev", "1.0.0", false}, {"1.0.0", "dev", false},
 		{"1.0.0", "", false}, {"1.0.0", "garbage", false}, {"1.0", "1.0.1", true},
 		{"1.0.0-rc1", "1.0.0", true}, {"1.0.0", "1.0.0-rc1", false},
+		{"0.0.0-dev+abc123", "0.2.0", false}, {"0.1.0", "0.0.0-dev+abc123", false},
 	}
 	for _, c := range cases {
 		if got := Newer(c.cur, c.latest); got != c.want {
