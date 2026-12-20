@@ -122,10 +122,12 @@ func TestClientSnippets(t *testing.T) {
 		t.Fatalf("generic = %q", s["generic"])
 	}
 
+	// A token in the query is ignored: tokens never travel in URLs (the web
+	// substitutes <TOKEN> client-side).
 	e.json("GET", "/api/clients/"+c.ID+"/snippets?token="+c.Token, "", 200, &res)
 	for k, v := range res.Snippets {
-		if !strings.Contains(v, c.Token) || strings.Contains(v, "<TOKEN>") {
-			t.Fatalf("%s with token = %q", k, v)
+		if strings.Contains(v, c.Token) || !strings.Contains(v, "<TOKEN>") {
+			t.Fatalf("%s with token query = %q", k, v)
 		}
 	}
 	e.json("GET", "/api/clients/nope/snippets", "", 404, nil)

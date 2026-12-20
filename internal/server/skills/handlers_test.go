@@ -249,3 +249,10 @@ func TestDeleteSkillRemovesBlobsAndAssignments(t *testing.T) {
 	e.json("GET", "/api/skills/"+id, "", 404)
 	e.json("DELETE", "/api/skills/"+id, "", 404)
 }
+
+func TestInlineCreateAcceptsLargeJSON(t *testing.T) {
+	e := newEnv(t)
+	big := strings.Repeat("x", 3<<20) // over the generic 1 MiB JSON limit
+	b, _ := json.Marshal(map[string]any{"name": "big-one", "files": map[string]string{"data.txt": big}})
+	e.json("POST", "/api/skills", string(b), 201)
+}

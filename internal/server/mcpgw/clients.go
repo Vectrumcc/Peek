@@ -433,10 +433,8 @@ func (h clientHandler) snippets(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	tok := r.URL.Query().Get("token")
-	if tok == "" {
-		tok = TokenPlaceholder
-	}
+	// Always the placeholder: the web substitutes the token client-side so it
+	// never travels in a URL.
 	url := gatewayURL(h.d, r)
-	httpx.JSON(w, 200, map[string]any{"url": url, "snippets": Snippets(SnippetEntryName(name), url, tok)})
+	httpx.JSON(w, 200, map[string]any{"url": url, "snippets": Snippets(SnippetEntryName(name), url, TokenPlaceholder)})
 }

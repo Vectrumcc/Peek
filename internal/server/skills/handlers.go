@@ -97,7 +97,7 @@ func (h handler) create(w http.ResponseWriter, r *http.Request) {
 		Files       map[string]string `json:"files"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
-	if err := httpx.Decode(r, &b); err != nil {
+	if err := httpx.DecodeLimit(r, &b, maxUpload); err != nil {
 		httpx.Error(w, 400, "invalid request body")
 		return
 	}
