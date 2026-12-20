@@ -164,3 +164,80 @@ export interface McpSummary {
   mode: 'remote' | 'local'
   enabled: boolean
 }
+
+export type McpMode = 'remote' | 'local'
+export type McpTransport = 'stdio' | 'http'
+export type McpStatus = 'ok' | 'error' | 'unknown'
+
+export interface McpTool {
+  name: string
+  description: string
+}
+
+/** Server JSON for an MCP server. env/headers values are masked ("••••") by the server. */
+export interface McpServer {
+  id: string
+  name: string
+  mode: McpMode
+  transport: McpTransport
+  command: string
+  args: string[]
+  env: Record<string, string>
+  url: string
+  headers: Record<string, string>
+  enabled: boolean
+  disabledTools: string[]
+  tools: McpTool[]
+  status: McpStatus
+  lastError: string
+  usedBy: { devices: number; clients: number }
+  createdAt: number
+  updatedAt: number
+}
+
+export interface McpBody {
+  name: string
+  mode: McpMode
+  transport: McpTransport
+  command: string
+  args: string[]
+  env: Record<string, string>
+  url: string
+  headers: Record<string, string>
+  enabled?: boolean
+}
+
+export interface McpImportResult {
+  created: McpServer[]
+  skipped: { name: string; reason: string }[]
+  renamed: { from: string; to: string }[]
+}
+
+export interface ClientServer {
+  mcpId: string
+  name: string
+  disabledTools: string[]
+}
+
+export interface Client {
+  id: string
+  name: string
+  createdAt: number
+  lastUsedAt: number | null
+  servers: ClientServer[]
+  url: string
+}
+
+export type ClientCreated = Client & { token: string }
+
+export type SnippetKey = 'claude-code' | 'codex' | 'opencode' | 'generic'
+
+export interface ClientSnippets {
+  url: string
+  snippets: Record<SnippetKey, string>
+}
+
+export interface AccessEntry {
+  mcpId: string
+  disabledTools: string[]
+}

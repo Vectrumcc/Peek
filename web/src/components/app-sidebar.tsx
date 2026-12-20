@@ -47,7 +47,7 @@ const items: { to: string; label: string; icon: LucideIcon; end?: boolean }[] = 
   { to: '/', label: 'Dashboard', icon: LayoutDashboardIcon, end: true },
   { to: '/devices', label: 'Devices', icon: ServerIcon },
   { to: '/skills', label: 'Skills', icon: SparklesIcon },
-  { to: '/mcp', label: 'MCP Servers', icon: PlugIcon },
+  { to: '/mcp-servers', label: 'MCP Servers', icon: PlugIcon },
   { to: '/clients', label: 'Clients', icon: KeyRoundIcon },
   { to: '/profiles', label: 'Profiles', icon: LayersIcon },
   { to: '/ai', label: 'AI Proxy', icon: BotIcon },
