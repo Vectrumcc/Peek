@@ -167,7 +167,7 @@ func TestPopUsageParsesRecord(t *testing.T) {
 		t.Fatalf("state_only not skipped: %d", len(recs))
 	}
 	r := recs[0]
-	want := UsageRecord{RequestID: "01a2930c-a2b3", Provider: "openai-compatible-mock", Model: "mock-model", Alias: "gpt-mock",
+	want := UsageRecord{RequestID: "01a2930c-a2b3", ExecutionID: "665c670f", Provider: "openai-compatible-mock", Model: "mock-model", Alias: "gpt-mock",
 		APIKey: "sk-dev-one", Timestamp: r.Timestamp, LatencyMS: 42, Failed: true, InputTokens: 11, OutputTokens: 3,
 		CacheReadTokens: 5, CacheCreationTokens: 7, ReasoningTokens: 2}
 	if r != want {

@@ -425,11 +425,12 @@ type wireUsage struct {
 	Fail   struct {
 		StateOnly bool `json:"state_only"`
 	} `json:"fail"`
-	Provider  string `json:"provider"`
-	Model     string `json:"model"`
-	Alias     string `json:"alias"`
-	APIKey    string `json:"api_key"`
-	RequestID string `json:"request_id"`
+	Provider    string `json:"provider"`
+	Model       string `json:"model"`
+	Alias       string `json:"alias"`
+	APIKey      string `json:"api_key"`
+	RequestID   string `json:"request_id"`
+	ExecutionID string `json:"execution_id"`
 }
 
 // PopUsage destructively pops up to n usage records (oldest first). Records that
@@ -448,7 +449,7 @@ func (c *Client) PopUsage(ctx context.Context, n int) ([]UsageRecord, error) {
 			continue
 		}
 		out = append(out, UsageRecord{
-			RequestID: w.RequestID, Provider: w.Provider, Model: w.Model, Alias: w.Alias, APIKey: w.APIKey,
+			RequestID: w.RequestID, ExecutionID: w.ExecutionID, Provider: w.Provider, Model: w.Model, Alias: w.Alias, APIKey: w.APIKey,
 			Timestamp: w.Timestamp, LatencyMS: w.LatencyMS, Failed: w.Failed,
 			InputTokens: w.Tokens.Input, OutputTokens: w.Tokens.Output, CacheReadTokens: w.Tokens.CacheRead,
 			CacheCreationTokens: w.Tokens.CacheCreation, ReasoningTokens: w.Tokens.Reasoning,

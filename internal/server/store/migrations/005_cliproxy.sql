@@ -18,4 +18,5 @@ ALTER TABLE usage ADD COLUMN provider TEXT NOT NULL DEFAULT '';
 ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE usage ADD COLUMN cache_creation_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE usage ADD COLUMN request_id TEXT;
-CREATE UNIQUE INDEX idx_usage_request ON usage(request_id) WHERE request_id IS NOT NULL;
+ALTER TABLE usage ADD COLUMN execution_id TEXT;
+CREATE UNIQUE INDEX idx_usage_execution ON usage(execution_id) WHERE execution_id IS NOT NULL;

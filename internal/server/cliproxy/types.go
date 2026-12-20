@@ -52,6 +52,7 @@ type Credential struct {
 // field (raw upstream key / email) is deliberately not represented.
 type UsageRecord struct {
 	RequestID           string
+	ExecutionID         string
 	Provider            string
 	Model               string
 	Alias               string

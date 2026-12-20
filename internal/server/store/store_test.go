@@ -56,9 +56,9 @@ func TestMigration005SeedsPricesAndKeepsV1Tables(t *testing.T) {
 	defer db.SQL.Close()
 	// Re-run 005 against a DB that has ai_models rows: undo it, seed, redo.
 	for _, q := range []string{
-		`DROP INDEX idx_usage_request`, `ALTER TABLE usage DROP COLUMN provider`,
+		`DROP INDEX idx_usage_execution`, `ALTER TABLE usage DROP COLUMN provider`,
 		`ALTER TABLE usage DROP COLUMN cache_read_tokens`, `ALTER TABLE usage DROP COLUMN cache_creation_tokens`,
-		`ALTER TABLE usage DROP COLUMN request_id`, `DROP TABLE ai_prices`, `DROP TABLE secrets`,
+		`ALTER TABLE usage DROP COLUMN request_id`, `ALTER TABLE usage DROP COLUMN execution_id`, `DROP TABLE ai_prices`, `DROP TABLE secrets`,
 		`INSERT INTO ai_providers(id,name,kind,created_at) VALUES('p1','P','openai',1)`,
 		`INSERT INTO ai_models(id,provider_id,model,alias,input_price,output_price) VALUES('m1','p1','gpt-up','gpt-alias',1.5,2.5)`,
 		`INSERT INTO ai_models(id,provider_id,model,alias,input_price,output_price) VALUES('m2','p1','plain','',3,4)`,
@@ -87,15 +87,18 @@ func TestMigration005SeedsPricesAndKeepsV1Tables(t *testing.T) {
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM ai_providers`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("ai_providers: %d %v", n, err)
 	}
-	// request_id uniqueness is partial: NULLs repeat, values do not.
-	ins := func(id string, rid any) error {
-		_, err := db.SQL.Exec(`INSERT INTO usage(id,ts,request_id) VALUES(?,1,?)`, id, rid)
+	// execution_id uniqueness is partial; request_id may repeat (fallbacks).
+	ins := func(id string, rid, eid any) error {
+		_, err := db.SQL.Exec(`INSERT INTO usage(id,ts,request_id,execution_id) VALUES(?,1,?,?)`, id, rid, eid)
 		return err
 	}
-	if ins("u1", nil) != nil || ins("u2", nil) != nil || ins("u3", "r") != nil {
+	if ins("u1", nil, nil) != nil || ins("u2", nil, nil) != nil || ins("u3", "r", "e1") != nil {
 		t.Fatal("insert failed")
 	}
-	if ins("u4", "r") == nil {
-		t.Fatal("duplicate request_id accepted")
+	if ins("u4", "r", "e2") != nil {
+		t.Fatal("same request_id with different execution_id must insert")
+	}
+	if ins("u5", "r2", "e1") == nil {
+		t.Fatal("duplicate execution_id accepted")
 	}
 }
