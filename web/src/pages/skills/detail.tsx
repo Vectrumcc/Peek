@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FilePlusIcon, FileTextIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -26,6 +26,7 @@ function useFile(id: string, path: string | null, hash: string) {
     queryKey: ['skill', id, 'file', path, hash],
     enabled: path != null,
     retry: false,
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[3] === path ? prev : undefined),
     queryFn: async () => {
       try {
         const r = await api.get<{ path: string; content: string }>(`/api/skills/${id}/file?path=${encodeURIComponent(path!)}`)
@@ -38,7 +39,7 @@ function useFile(id: string, path: string | null, hash: string) {
   })
 }
 
-function Editor({ skill, files, readOnly }: { skill: Skill; files: SkillFileInfo[]; readOnly: boolean }) {
+function Editor({ skill, files, readOnly, leaving }: { skill: Skill; files: SkillFileInfo[]; readOnly: boolean; leaving: RefObject<boolean> }) {
   const qc = useQueryClient()
   const [path, setPath] = useState<string | null>(files.find((f) => f.path === 'SKILL.md')?.path ?? files[0]?.path ?? null)
   const [draft, setDraft] = useState<string | null>(null)
@@ -48,7 +49,7 @@ function Editor({ skill, files, readOnly }: { skill: Skill; files: SkillFileInfo
   const dirty = draft !== null && draft !== original
   const text = draft ?? original
 
-  const blocker = useBlocker(dirty)
+  const blocker = useBlocker(() => dirty && !leaving.current)
   useEffect(() => {
     if (blocker.state !== 'blocked') return
     if (window.confirm('You have unsaved changes. Leave this page and discard them?')) blocker.proceed()
@@ -61,13 +62,6 @@ function Editor({ skill, files, readOnly }: { skill: Skill; files: SkillFileInfo
     return () => window.removeEventListener('beforeunload', h)
   }, [dirty])
 
-  const select = (p: string) => {
-    if (p === path) return
-    if (dirty && !window.confirm('Discard unsaved changes to this file?')) return
-    setDraft(null)
-    setPath(p)
-  }
-
   const refreshAll = () => {
     qc.invalidateQueries({ queryKey: ['skill', skill.id] })
     qc.invalidateQueries({ queryKey: ['skills'] })
@@ -76,6 +70,13 @@ function Editor({ skill, files, readOnly }: { skill: Skill; files: SkillFileInfo
     mutationFn: (files: Record<string, string | null>) => api.put<Skill>(`/api/skills/${skill.id}/files`, { files }),
     onError: (e) => toast.error(`Couldn't save: ${e.message}`),
   })
+  const select = (p: string) => {
+    if (p === path || write.isPending) return
+    if (dirty && !window.confirm('Discard unsaved changes to this file?')) return
+    setDraft(null)
+    setPath(p)
+  }
+
   const save = () => {
     if (!path || !dirty || write.isPending) return
     write.mutate({ [path]: text }, { onSuccess: () => { toast.success(`Saved ${path}`); setDraft(null); refreshAll() } })
@@ -233,11 +234,13 @@ export default function SkillDetailPage() {
   const qc = useQueryClient()
   const skill = useQuery({ queryKey: ['skill', id], queryFn: () => api.get<Skill>(`/api/skills/${id}`), retry: false })
   const hash = skill.data?.currentHash ?? ''
-  const files = useQuery({ queryKey: ['skill', id, 'files', hash], enabled: !!skill.data, queryFn: () => api.get<SkillFileInfo[]>(`/api/skills/${id}/files`) })
+  const files = useQuery({ queryKey: ['skill', id, 'files', hash], enabled: !!skill.data, placeholderData: keepPreviousData, queryFn: () => api.get<SkillFileInfo[]>(`/api/skills/${id}/files`) })
+  const leaving = useRef(false)
   const del = useMutation({
     mutationFn: () => api.del(`/api/skills/${id}`),
     onSuccess: () => {
       toast.success('Deleted skill')
+      leaving.current = true
       qc.removeQueries({ queryKey: ['skill', id] })
       qc.invalidateQueries({ queryKey: ['skills'] })
       navigate('/skills', { replace: true })
@@ -281,7 +284,7 @@ export default function SkillDetailPage() {
       ) : files.isError ? (
         <EmptyState title="Couldn't load files" description={files.error.message} />
       ) : (
-        <Editor key={`${s.id}`} skill={s} files={files.data} readOnly={isGit} />
+        <Editor key={`${s.id}`} skill={s} files={files.data} readOnly={isGit} leaving={leaving} />
       )}
       <Versions id={s.id} current={s.currentHash} />
     </>
