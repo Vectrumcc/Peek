@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
+	"github.com/johannSo/ai-head/internal/server/aiproxy"
+	"github.com/johannSo/ai-head/internal/server/cliproxy"
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/events"
@@ -48,12 +51,39 @@ func New(cfg Config) (*Server, error) {
 		db.SQL.Close()
 		return nil, fmt.Errorf("migrate git credentials: %w", err)
 	}
+	setupSidecar(d)
 	m := mcpgw.NewManager(d)
 	gw := mcpgw.NewGateway(d, m)
 	return &Server{Deps: d, MCP: m, Gateway: gw, handler: buildRouter(d, m, gw)}, nil
 }
 
 func (s *Server) Handler() http.Handler { return s.handler }
+
+// setupSidecar prepares the CLIProxyAPI sidecar when AIHEAD_CLIPROXY_URL is
+// set: stored secrets, config.yaml (first start only) and the management
+// client. It never contacts the sidecar; a failure leaves d.AI nil so /v1
+// answers 503 instead of stopping the hub.
+func setupSidecar(d *deps.Deps) {
+	if d.Cfg.CLIProxyURL == "" {
+		return
+	}
+	ctx := context.Background()
+	mgmt, err := cliproxy.Secret(ctx, d.DB, d.Box, "management_key")
+	if err != nil {
+		log.Printf("cliproxy: management key: %v", err)
+		return
+	}
+	internal, err := cliproxy.Secret(ctx, d.DB, d.Box, "internal_key")
+	if err != nil {
+		log.Printf("cliproxy: internal key: %v", err)
+		return
+	}
+	if _, err := cliproxy.WriteConfigIfMissing(d.Cfg.CLIProxyDir, mgmt, internal); err != nil {
+		log.Printf("cliproxy: write config in %s: %v", d.Cfg.CLIProxyDir, err)
+		return
+	}
+	d.AI = cliproxy.New(d.Cfg.CLIProxyURL, mgmt, nil)
+}
 
 // Run listens on Cfg.Addr and serves until ctx is cancelled; see Serve.
 func (s *Server) Run(ctx context.Context) error {
@@ -82,7 +112,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	go func() { defer close(pruned); s.Activity.RunPruner(pctx) }()
 	refreshed := make(chan struct{})
 	go func() { defer close(refreshed); skills.NewRefresher(s.Deps).Run(pctx) }()
-	defer func() { stopPrune(); <-pruned; <-refreshed }()
+	synced := make(chan struct{})
+	go func() { defer close(synced); aiproxy.RunSync(pctx, s.Deps) }() // no-op when s.AI == nil
+	defer func() { stopPrune(); <-pruned; <-refreshed; <-synced }()
 	select {
 	case err := <-errc:
 		return err

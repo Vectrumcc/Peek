@@ -492,6 +492,7 @@ func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.note(r.Context(), in.Name, "AI key created")
+	Kick(a.d)
 	httpx.JSON(w, 201, map[string]any{"id": id, "name": in.Name, "key": key, "createdAt": now})
 }
 
@@ -511,6 +512,7 @@ func (a *api) deleteKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.note(r.Context(), name, "AI key deleted")
+	Kick(a.d)
 	if dev.String != "" {
 		a.d.Events.Notify(dev.String) // its harness config holds the dead key
 	}

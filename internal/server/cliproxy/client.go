@@ -33,6 +33,9 @@ func New(baseURL, mgmtKey string, hc *http.Client) *Client {
 	return &Client{base: strings.TrimRight(baseURL, "/"), mgmtKey: mgmtKey, hc: hc}
 }
 
+// BaseURL returns the sidecar base URL (no trailing slash).
+func (c *Client) BaseURL() string { return c.base }
+
 // do sends one request. bearer is the Authorization token ("" for none).
 func (c *Client) do(ctx context.Context, method, path, bearer string, body, out any) error {
 	var rd io.Reader

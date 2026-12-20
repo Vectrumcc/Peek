@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/johannSo/ai-head/internal/server/crypto"
@@ -49,6 +50,14 @@ func DeviceKey(ctx context.Context, d *deps.Deps, deviceID string) (string, erro
 		`INSERT INTO ai_keys(id, name, key_hash, key_enc, device_id, created_at) VALUES(?,?,?,?,?,?)`,
 		store.NewID(), "device:"+name, crypto.HashToken(key), enc, deviceID, time.Now().UnixMilli()); err != nil {
 		return "", err
+	}
+	// Make the sidecar accept the key before the device's first /v1 request.
+	if d.AI != nil {
+		sctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		if err := SyncKeys(sctx, d); err != nil {
+			log.Printf("aiproxy: sync after creating key for device %s: %v", deviceID, err)
+		}
 	}
 	return get()
 }

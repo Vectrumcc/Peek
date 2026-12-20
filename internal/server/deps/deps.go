@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
+	"github.com/johannSo/ai-head/internal/server/cliproxy"
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/events"
 	"github.com/johannSo/ai-head/internal/server/settings"
@@ -61,4 +62,6 @@ type Deps struct {
 	Events    *events.Hub
 	Activity  *activity.Log
 	Settings  *settings.Store
+	// AI is the CLIProxyAPI sidecar client; nil when AIHEAD_CLIPROXY_URL is unset.
+	AI *cliproxy.Client
 }
