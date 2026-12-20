@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -172,6 +174,7 @@ func Mount(r chi.Router, d *deps.Deps, m *Manager) {
 	r.Post("/api/mcp/{id}/test", h.test)
 	r.Put("/api/mcp/{id}/tools", h.putTools)
 	r.Post("/api/mcp/servers/{id}/oauth/start", h.oauthStart)
+	r.Post("/api/mcp/servers/{id}/oauth/complete", h.oauthComplete)
 	r.Delete("/api/mcp/servers/{id}/oauth", h.oauthDisconnect)
 }
 
@@ -218,9 +221,34 @@ func maskMap(m map[string]string) map[string]string {
 	return out
 }
 
-// callbackURL is the OAuth redirect URI of this hub.
+// callbackURL is the OAuth redirect URI of this hub. Providers only accept
+// https or a loopback http address, so a hub reached over plain http on a
+// LAN address uses http://127.0.0.1:<its port> instead. That address reaches
+// the hub when the browser runs on the hub's machine; from any other machine
+// the owner pastes the address the browser ended on into the server page
+// (POST .../oauth/complete).
 func (h handler) callbackURL(r *http.Request) string {
-	return strings.TrimRight(h.d.PublicURL(r), "/") + CallbackPath
+	return loopbackCallback(strings.TrimRight(h.d.PublicURL(r), "/")) + CallbackPath
+}
+
+func loopbackCallback(base string) string {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || isLoopbackHost(u.Hostname()) {
+		return base
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+	}
+	return "http://" + net.JoinHostPort("127.0.0.1", port) + strings.TrimRight(u.Path, "/")
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
 }
 
 func (h handler) toJSON(r *http.Request, rec *record) (*ServerJSON, error) {

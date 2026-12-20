@@ -88,8 +88,12 @@ func (h handler) oauthStart(w http.ResponseWriter, r *http.Request) {
 		conf.Scopes = disc.scopes
 	}
 	verifier, state := oauth2.GenerateVerifier(), rand.Text()
+	returnTo := ""
+	if base := strings.TrimRight(h.d.PublicURL(r), "/"); !strings.HasPrefix(redirectURI, base+"/") {
+		returnTo = base // the callback runs on a loopback address: send the browser back to the hub's own
+	}
 	if err := insertPending(ctx, h.d, state, pendingSignIn{ServerID: rec.ID, Verifier: verifier,
-		RedirectURI: redirectURI, CreatedAt: time.Now()}); err != nil {
+		RedirectURI: redirectURI, ReturnTo: returnTo, CreatedAt: time.Now()}); err != nil {
 		h.fail(w, err)
 		return
 	}
@@ -112,59 +116,63 @@ func callbackPage(w http.ResponseWriter, status int, msg string) {
 }
 
 // backToServer redirects the browser to the server page with an outcome
-// (?oauth=connected or ?oauth=error&message=…).
-func backToServer(w http.ResponseWriter, r *http.Request, id, outcome, msg string) {
-	loc := "/mcp-servers/" + url.PathEscape(id) + "?oauth=" + outcome
+// (?oauth=connected or ?oauth=error&message=…). base is the hub address to
+// return to ("" for this origin).
+func backToServer(w http.ResponseWriter, r *http.Request, base, id, outcome, msg string) {
+	loc := base + "/mcp-servers/" + url.PathEscape(id) + "?oauth=" + outcome
 	if msg != "" {
 		loc += "&message=" + url.QueryEscape(msg)
 	}
 	http.Redirect(w, r, loc, http.StatusFound)
 }
 
-// oauthCallback completes a sign-in: single-use state, issuer check, code
-// exchange, token stored sealed, upstream reconnected.
-func (h handler) oauthCallback(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	q := r.URL.Query()
+const hubTrouble = "Something went wrong on the hub. Start again from the MCP server page."
+
+// signIn is the outcome of finishing a sign-in. rec is nil when the state
+// was unknown or expired (nothing to go back to); msg is empty on success.
+type signIn struct {
+	rec      *record
+	returnTo string
+	status   int // HTTP status for a failure
+	msg      string
+}
+
+// finishSignIn completes a sign-in from the provider's answer: single-use
+// state, issuer check, code exchange, token stored sealed, upstream
+// reconnected. wantID, if set, is the server the answer must belong to.
+func (h handler) finishSignIn(ctx context.Context, q url.Values, wantID string) signIn {
 	p, err := takePending(ctx, h.d, q.Get("state"))
 	if err != nil {
-		callbackPage(w, 500, "Something went wrong on the hub. Start again from the MCP server page.")
-		return
+		return signIn{status: 500, msg: hubTrouble}
 	}
-	if p == nil || time.Since(p.CreatedAt) > PendingTTL {
-		callbackPage(w, 400, expiredPage)
-		return
+	if p == nil || time.Since(p.CreatedAt) > PendingTTL || wantID != "" && p.ServerID != wantID {
+		return signIn{status: 400, msg: expiredPage}
 	}
 	rec, err := h.load(ctx, p.ServerID)
 	if err != nil {
-		callbackPage(w, 400, expiredPage) // server deleted meanwhile
-		return
+		return signIn{status: 400, msg: expiredPage} // server deleted meanwhile
 	}
 	st, err := loadOAuth(ctx, h.d, rec.ID)
 	if err != nil {
-		callbackPage(w, 500, "Something went wrong on the hub. Start again from the MCP server page.")
-		return
+		return signIn{status: 500, msg: hubTrouble}
 	}
 	if iss := q.Get("iss"); iss != "" && !issuersEqual(iss, st.Issuer) {
-		callbackPage(w, 400, "The sign-in answer came from an unexpected authorization server. Start again from the MCP server page.")
-		return
+		return signIn{status: 400, msg: "The sign-in answer came from an unexpected authorization server. Start again from the MCP server page."}
 	}
-	fail := func(msg string) {
+	fail := func(msg string) signIn {
 		h.d.Activity.Add(ctx, activity.KindMCP, rec.Name, "MCP OAuth sign-in failed: "+msg, map[string]any{"mcpId": rec.ID})
-		backToServer(w, r, rec.ID, "error", msg)
+		return signIn{rec: rec, returnTo: p.ReturnTo, status: 400, msg: msg}
 	}
 	if e := q.Get("error"); e != "" {
 		msg := e
 		if desc := q.Get("error_description"); desc != "" {
 			msg += ": " + desc
 		}
-		fail(msg)
-		return
+		return fail(msg)
 	}
 	code := q.Get("code")
 	if code == "" {
-		fail("the provider sent no authorization code")
-		return
+		return fail("the provider sent no authorization code")
 	}
 	conf := st.config()
 	conf.RedirectURL = p.RedirectURI
@@ -179,17 +187,61 @@ func (h handler) oauthCallback(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &re) && re.ErrorCode != "" {
 			msg += " (" + re.ErrorCode + ")"
 		}
-		fail(msg)
-		return
+		return fail(msg)
 	}
 	if err := storeToken(ctx, h.d, h.d.DB.SQL, rec.ID, tok, OAuthConnected); err != nil {
-		callbackPage(w, 500, "Something went wrong on the hub. Start again from the MCP server page.")
-		return
+		return signIn{status: 500, msg: hubTrouble}
 	}
 	h.d.DB.SQL.ExecContext(ctx, `UPDATE mcp_servers SET status=?, last_error='' WHERE id=?`, StatusUnknown, rec.ID)
 	h.d.Activity.Add(ctx, activity.KindMCP, rec.Name, "MCP server signed in with OAuth", map[string]any{"mcpId": rec.ID})
 	h.m.Reload(rec.ID)
-	backToServer(w, r, rec.ID, "connected", "")
+	return signIn{rec: rec, returnTo: p.ReturnTo}
+}
+
+// oauthCallback is where the provider sends the browser.
+func (h handler) oauthCallback(w http.ResponseWriter, r *http.Request) {
+	res := h.finishSignIn(r.Context(), r.URL.Query(), "")
+	switch {
+	case res.msg == "":
+		backToServer(w, r, res.returnTo, res.rec.ID, "connected", "")
+	case res.rec == nil:
+		callbackPage(w, res.status, res.msg)
+	default:
+		backToServer(w, r, res.returnTo, res.rec.ID, "error", res.msg)
+	}
+}
+
+// oauthComplete finishes a sign-in from the address the browser ended on,
+// pasted by the owner when the loopback callback could not load (browser on
+// another machine than the hub).
+func (h handler) oauthComplete(w http.ResponseWriter, r *http.Request) {
+	rec := h.oauthTarget(w, r)
+	if rec == nil {
+		return
+	}
+	var b struct {
+		URL string `json:"url"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		httpx.Error(w, 400, "invalid request body")
+		return
+	}
+	raw := strings.TrimSpace(b.URL)
+	if i := strings.IndexByte(raw, '?'); i >= 0 {
+		raw = raw[i+1:]
+	}
+	raw, _, _ = strings.Cut(raw, "#")
+	q, err := url.ParseQuery(raw)
+	if err != nil || q.Get("state") == "" {
+		httpx.Error(w, 400, "paste the whole address from the browser, including ?code=...&state=...")
+		return
+	}
+	res := h.finishSignIn(r.Context(), q, rec.ID)
+	if res.msg != "" {
+		httpx.Error(w, res.status, res.msg)
+		return
+	}
+	h.respond(w, r, 200, res.rec)
 }
 
 // oauthDisconnect revokes (best effort) and forgets the server's tokens.

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { TriangleAlertIcon } from 'lucide-react'
-import { useEffect } from 'react'
+import { InfoIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -8,6 +8,8 @@ import { CopyField } from '@/components/code-block'
 import { StatusDot } from '@/components/status-dot'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { api } from '@/lib/api'
 import type { McpServer } from '@/lib/types'
 
@@ -17,7 +19,20 @@ const STATUS = {
   disconnected: { status: 'idle', label: 'Not connected' },
 } as const
 
-const insecureOrigin = () => window.location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(window.location.hostname)
+const isLoopback = (host: string) => host === 'localhost' || host === '[::1]' || host.startsWith('127.')
+
+/**
+ * The hub gives providers a loopback return address when it is reached over plain http on a LAN address.
+ * The browser can only load that address on the hub's own machine; from anywhere else the owner pastes it back.
+ */
+const loopbackReturn = (redirectUri: string | undefined) => {
+  if (!redirectUri) return false
+  try {
+    return isLoopback(new URL(redirectUri).hostname) && !isLoopback(window.location.hostname)
+  } catch {
+    return false
+  }
+}
 
 /** OAuth sign-in state of a remote MCP server, with Connect / Reconnect / Disconnect. */
 export function OAuthCard({ server }: { server: McpServer }) {
@@ -43,11 +58,43 @@ export function OAuthCard({ server }: { server: McpServer }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const [waiting, setWaiting] = useState(false)
+  const [pasted, setPasted] = useState('')
   const connect = useMutation({
-    mutationFn: () => api.post<{ url: string; redirectUri: string }>(`/api/mcp/servers/${server.id}/oauth/start`),
-    onSuccess: (r) => window.location.assign(r.url),
-    onError: (e) => toast.error(`Couldn't start sign-in: ${e.message}`),
+    // tab: opened during the click (popup blockers refuse one opened after the request) when sign-in returns to loopback.
+    mutationFn: (_tab: Window | null) => api.post<{ url: string; redirectUri: string }>(`/api/mcp/servers/${server.id}/oauth/start`),
+    onSuccess: (r, tab) => {
+      if (!loopbackReturn(r.redirectUri)) {
+        tab?.close()
+        return window.location.assign(r.url)
+      }
+      // Keep this page open for pasting the return address; sign in in the other tab.
+      setWaiting(true)
+      setPasted('')
+      if (tab) {
+        tab.opener = null
+        tab.location.href = r.url
+      } else {
+        window.open(r.url, '_blank', 'noopener')
+      }
+    },
+    onError: (e, tab) => {
+      tab?.close()
+      toast.error(`Couldn't start sign-in: ${e.message}`)
+    },
   })
+  const complete = useMutation({
+    mutationFn: (u: string) => api.post<McpServer>(`/api/mcp/servers/${server.id}/oauth/complete`, { url: u }),
+    onSuccess: () => {
+      toast.success('Signed in')
+      setWaiting(false)
+      refresh()
+    },
+    onError: (e) => toast.error(`Sign-in failed: ${e.message}`),
+  })
+  const finish = (u: string) => {
+    if (u.trim()) complete.mutate(u.trim())
+  }
   const disconnect = useMutation({
     mutationFn: () => api.del(`/api/mcp/servers/${server.id}/oauth`),
     onSuccess: () => {
@@ -70,7 +117,7 @@ export function OAuthCard({ server }: { server: McpServer }) {
           {state === 'connected' && expires && <p className="text-xs text-muted-foreground">Access token expires {expires}; it renews automatically.</p>}
         </div>
         <div className="flex gap-2">
-          <Button size="sm" variant={state === 'connected' ? 'outline' : 'default'} disabled={connect.isPending || !server.enabled} onClick={() => connect.mutate()}>
+          <Button size="sm" variant={state === 'connected' ? 'outline' : 'default'} disabled={connect.isPending || !server.enabled} onClick={() => connect.mutate(loopbackReturn(oauth?.redirectUri) ? window.open('about:blank', '_blank') : null)}>
             {connect.isPending ? 'Redirecting...' : state === 'disconnected' ? 'Connect' : 'Reconnect'}
           </Button>
           {state !== 'disconnected' && (
@@ -90,10 +137,47 @@ export function OAuthCard({ server }: { server: McpServer }) {
           <CopyField value={oauth.redirectUri} />
         </div>
       )}
-      {insecureOrigin() && (
+      {waiting && state !== 'connected' && (
+        <form
+          className="space-y-2 rounded-lg border p-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            finish(pasted)
+          }}
+        >
+          <Label htmlFor="oauth-return">Finish sign-in</Label>
+          <p className="text-xs text-muted-foreground">
+            Approve in the new tab. It then opens <span className="font-mono">{oauth?.redirectUri ?? 'a 127.0.0.1 address'}</span>. If this browser runs on the hub's machine, sign-in finishes there by itself. Otherwise that page won't load: copy its full address from the address bar and paste it here.
+          </p>
+          <div className="flex gap-2">
+            <Input
+              id="oauth-return"
+              value={pasted}
+              onChange={(e) => setPasted(e.target.value)}
+              onPaste={(e) => {
+                const t = e.clipboardData.getData('text').trim()
+                if (!t) return
+                e.preventDefault()
+                setPasted(t)
+                finish(t)
+              }}
+              placeholder="http://127.0.0.1:.../api/mcp/oauth/callback?code=...&state=..."
+              className="font-mono text-[13px]"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <Button type="submit" size="sm" className="h-9" disabled={!pasted.trim() || complete.isPending}>
+              {complete.isPending ? 'Finishing...' : 'Finish'}
+            </Button>
+          </div>
+        </form>
+      )}
+      {!waiting && loopbackReturn(oauth?.redirectUri) && (
         <Alert>
-          <TriangleAlertIcon />
-          <AlertDescription>Many providers only accept sign-in return addresses on https:// or localhost. If sign-in fails, run the hub with the TLS profile (see README) or open the hub via localhost.</AlertDescription>
+          <InfoIcon />
+          <AlertDescription>
+            This hub is open over plain http, so providers return to a 127.0.0.1 address after sign-in. From another computer you'll paste that address back here. With the TLS profile (see README) sign-in returns to the hub directly.
+          </AlertDescription>
         </Alert>
       )}
     </section>

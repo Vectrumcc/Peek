@@ -163,6 +163,7 @@ var PendingTTL = 10 * time.Minute
 
 type pendingSignIn struct {
 	ServerID, Verifier, RedirectURI string
+	ReturnTo                        string // hub base URL the browser goes back to; "" = same origin
 	CreatedAt                       time.Time
 }
 
@@ -174,7 +175,7 @@ func insertPending(ctx context.Context, d *deps.Deps, state string, p pendingSig
 	// Drop abandoned sign-ins while we are here.
 	d.DB.SQL.ExecContext(ctx, `DELETE FROM mcp_oauth_pending WHERE created_at<?`, time.Now().Add(-PendingTTL).UnixMilli())
 	_, err = d.DB.SQL.ExecContext(ctx, `INSERT INTO mcp_oauth_pending(state, server_id, verifier_enc, redirect_uri,
- created_at) VALUES(?,?,?,?,?)`, state, p.ServerID, enc, p.RedirectURI, p.CreatedAt.UnixMilli())
+ return_to, created_at) VALUES(?,?,?,?,?,?)`, state, p.ServerID, enc, p.RedirectURI, p.ReturnTo, p.CreatedAt.UnixMilli())
 	return err
 }
 
@@ -188,7 +189,8 @@ func takePending(ctx context.Context, d *deps.Deps, state string) (*pendingSignI
 	var enc string
 	var created int64
 	err := d.DB.SQL.QueryRowContext(ctx, `DELETE FROM mcp_oauth_pending WHERE state=?
- RETURNING server_id, verifier_enc, redirect_uri, created_at`, state).Scan(&p.ServerID, &enc, &p.RedirectURI, &created)
+ RETURNING server_id, verifier_enc, redirect_uri, return_to, created_at`, state).Scan(&p.ServerID, &enc, &p.RedirectURI,
+		&p.ReturnTo, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	} else if err != nil {

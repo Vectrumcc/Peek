@@ -43,6 +43,11 @@ Created in [T3 Code](https://t3.codes).
 - **AI proxy**: sign in to your model accounts or add provider API keys under **AI**; machines point their harness at the hub
   (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`) with an `aih_key_` key. Usage is tracked per day, model and device,
   with cost from the price table.
+- **MCP OAuth**: servers with auth "OAuth sign-in" are connected from their page (dynamic client registration or your own
+  client ID). Providers only accept https or loopback return addresses, so a hub opened over plain http on a LAN address
+  returns sign-ins to `http://127.0.0.1:<port>/api/mcp/oauth/callback`. On the hub's own machine that finishes by itself;
+  from another computer, paste the address the browser ends on into the server page. With the TLS profile the provider
+  returns to the hub directly.
 - **Private git skills**: enter an access token in the import dialog (or put it in the URL). It is split off the URL, stored
   encrypted and used only for cloning.
 - **Dashboard and activity log** for devices, sync results and usage.
