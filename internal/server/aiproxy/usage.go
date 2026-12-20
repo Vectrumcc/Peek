@@ -27,14 +27,16 @@ type usageBlock struct {
 }
 
 type usageEvent struct {
-	Type    string      `json:"type"`
-	Usage   *usageBlock `json:"usage"`
-	Message *struct {
-		Usage *usageBlock `json:"usage"`
-	} `json:"message"`
+	Type  string      `json:"type"`
+	Usage *usageBlock `json:"usage"`
+	// Message is Anthropic's message_start object, but a plain string in
+	// Responses "error" events, so it is decoded separately.
+	Message  json.RawMessage `json:"message"`
 	Response *struct {
 		Usage *usageBlock `json:"usage"`
 	} `json:"response"`
+	// Error is a top-level error object (chat/anthropic error bodies and
+	// events, Responses "error" events).
 	Error json.RawMessage `json:"error"`
 }
 
@@ -45,8 +47,25 @@ type usageParser struct {
 	sse      bool
 	buf      []byte
 	overflow bool
-	In, Out  int
-	SawError bool // an error event/object appeared in the body
+	In, Out  int // In includes cache tokens
+	// Anthropic prompt-cache tokens (part of In), priced differently.
+	CacheCreation, CacheRead int
+	SawError                 bool // an error event/object appeared in the body
+}
+
+// Anthropic prompt-cache price multipliers relative to the input price.
+const (
+	cacheWriteMultiplier = 1.25
+	cacheReadMultiplier  = 0.1
+)
+
+// cost prices the parsed usage (prices per 1M tokens).
+func (u *usageParser) cost(inPrice, outPrice float64) float64 {
+	plain := u.In - u.CacheCreation - u.CacheRead
+	return (float64(plain)*inPrice +
+		float64(u.CacheCreation)*inPrice*cacheWriteMultiplier +
+		float64(u.CacheRead)*inPrice*cacheReadMultiplier +
+		float64(u.Out)*outPrice) / 1e6
 }
 
 func (u *usageParser) Write(p []byte) {
@@ -94,7 +113,8 @@ func (u *usageParser) line(l []byte) {
 	if len(rest) == 0 || string(rest) == "[DONE]" {
 		return
 	}
-	if !bytes.Contains(rest, []byte(`"usage"`)) && !bytes.Contains(rest, []byte(`"error"`)) {
+	if !bytes.Contains(rest, []byte(`"usage"`)) && !bytes.Contains(rest, []byte(`"error"`)) &&
+		!bytes.Contains(rest, []byte(`response.failed`)) {
 		return
 	}
 	u.event(rest)
@@ -105,12 +125,20 @@ func (u *usageParser) event(b []byte) {
 	if json.Unmarshal(b, &ev) != nil {
 		return
 	}
-	if ev.Type == "error" || (len(ev.Error) > 0 && string(ev.Error) != "null") {
+	// Responses API: response.failed carries its error inside "response";
+	// response.incomplete (e.g. max_output_tokens) is a normal end whose
+	// usage is still recorded.
+	if ev.Type == "error" || ev.Type == "response.failed" || (len(ev.Error) > 0 && string(ev.Error) != "null") {
 		u.SawError = true
 	}
 	blk := ev.Usage
-	if blk == nil && ev.Message != nil {
-		blk = ev.Message.Usage
+	if blk == nil && len(ev.Message) > 0 && ev.Message[0] == '{' {
+		var m struct {
+			Usage *usageBlock `json:"usage"`
+		}
+		if json.Unmarshal(ev.Message, &m) == nil {
+			blk = m.Usage
+		}
 	}
 	if blk == nil && ev.Response != nil {
 		blk = ev.Response.Usage
@@ -121,7 +149,7 @@ func (u *usageParser) event(b []byte) {
 	// Anthropic reports cache tokens separately from input_tokens; count them
 	// as input. OpenAI's prompt_tokens already includes cached tokens.
 	if in := blk.PromptTokens + blk.InputTokens + blk.CacheCreation + blk.CacheRead; in > 0 {
-		u.In = in
+		u.In, u.CacheCreation, u.CacheRead = in, blk.CacheCreation, blk.CacheRead
 	}
 	if out := blk.CompletionTokens + blk.OutputTokens; out > 0 {
 		u.Out = out

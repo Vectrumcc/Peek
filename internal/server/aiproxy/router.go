@@ -35,16 +35,29 @@ func defaultBaseURL(kind string) string {
 }
 
 // candidates returns the enabled providers of the endpoint's kind that serve
-// the requested model name (alias or model), ordered by priority.
+// the requested model name (alias or model), ordered by priority. When no
+// model or alias matches, the enabled pass-through providers of that kind
+// are returned instead; they receive the name unchanged and are unpriced.
 func (a *api) candidates(ctx context.Context, protocol, requested string) ([]candidate, error) {
 	if requested == "" {
 		return nil, nil
 	}
-	rows, err := a.d.DB.SQL.QueryContext(ctx,
+	out, err := a.scanCandidates(ctx,
 		`SELECT p.id,p.name,p.kind,p.base_url,p.api_key_enc,m.model,m.input_price,m.output_price
 		 FROM ai_models m JOIN ai_providers p ON p.id=m.provider_id
 		 WHERE p.enabled=1 AND p.kind=? AND (m.alias=? OR m.model=?)
 		 ORDER BY p.priority, p.name, m.id`, kindFor(protocol), requested, requested)
+	if err != nil || len(out) > 0 {
+		return out, err
+	}
+	return a.scanCandidates(ctx,
+		`SELECT p.id,p.name,p.kind,p.base_url,p.api_key_enc,?,0,0
+		 FROM ai_providers p WHERE p.enabled=1 AND p.passthrough=1 AND p.kind=?
+		 ORDER BY p.priority, p.name, p.id`, requested, kindFor(protocol))
+}
+
+func (a *api) scanCandidates(ctx context.Context, q string, args ...any) ([]candidate, error) {
+	rows, err := a.d.DB.SQL.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

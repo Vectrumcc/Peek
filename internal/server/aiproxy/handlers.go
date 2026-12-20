@@ -68,24 +68,27 @@ func validBaseURL(s string) bool {
 // ---- providers ----
 
 type providerJSON struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Kind      string `json:"kind"`
-	BaseURL   string `json:"baseUrl"`
-	APIKey    string `json:"apiKey"`
-	Enabled   bool   `json:"enabled"`
-	Priority  int    `json:"priority"`
-	CreatedAt int64  `json:"createdAt"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	BaseURL  string `json:"baseUrl"`
+	APIKey   string `json:"apiKey"`
+	Enabled  bool   `json:"enabled"`
+	Priority int    `json:"priority"`
+	// Passthrough: requests for unknown model names fall back to this
+	// provider with the name unchanged.
+	Passthrough bool  `json:"passthrough"`
+	CreatedAt   int64 `json:"createdAt"`
 }
 
 func (a *api) getProvider(ctx context.Context, id string) (providerJSON, error) {
 	var p providerJSON
 	var enc string
-	var en int
+	var en, pt int
 	err := a.d.DB.SQL.QueryRowContext(ctx,
-		`SELECT id,name,kind,base_url,api_key_enc,enabled,priority,created_at FROM ai_providers WHERE id=?`, id).
-		Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &enc, &en, &p.Priority, &p.CreatedAt)
-	p.Enabled = en != 0
+		`SELECT id,name,kind,base_url,api_key_enc,enabled,priority,passthrough,created_at FROM ai_providers WHERE id=?`, id).
+		Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &enc, &en, &p.Priority, &pt, &p.CreatedAt)
+	p.Enabled, p.Passthrough = en != 0, pt != 0
 	if enc != "" {
 		p.APIKey = Masked
 	}
@@ -94,7 +97,7 @@ func (a *api) getProvider(ctx context.Context, id string) (providerJSON, error) 
 
 func (a *api) listProviders(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.d.DB.SQL.QueryContext(r.Context(),
-		`SELECT id,name,kind,base_url,api_key_enc,enabled,priority,created_at FROM ai_providers ORDER BY priority, name, id`)
+		`SELECT id,name,kind,base_url,api_key_enc,enabled,priority,passthrough,created_at FROM ai_providers ORDER BY priority, name, id`)
 	if err != nil {
 		httpx.Error(w, 500, err.Error())
 		return
@@ -104,12 +107,12 @@ func (a *api) listProviders(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var p providerJSON
 		var enc string
-		var en int
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &enc, &en, &p.Priority, &p.CreatedAt); err != nil {
+		var en, pt int
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &enc, &en, &p.Priority, &pt, &p.CreatedAt); err != nil {
 			httpx.Error(w, 500, err.Error())
 			return
 		}
-		p.Enabled = en != 0
+		p.Enabled, p.Passthrough = en != 0, pt != 0
 		if enc != "" {
 			p.APIKey = Masked
 		}
@@ -120,12 +123,13 @@ func (a *api) listProviders(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) createProvider(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name     string `json:"name"`
-		Kind     string `json:"kind"`
-		BaseURL  string `json:"baseUrl"`
-		APIKey   string `json:"apiKey"`
-		Enabled  *bool  `json:"enabled"`
-		Priority *int   `json:"priority"`
+		Name        string `json:"name"`
+		Kind        string `json:"kind"`
+		BaseURL     string `json:"baseUrl"`
+		APIKey      string `json:"apiKey"`
+		Enabled     *bool  `json:"enabled"`
+		Priority    *int   `json:"priority"`
+		Passthrough bool   `json:"passthrough"`
 	}
 	if err := httpx.Decode(r, &in); err != nil {
 		httpx.Error(w, 400, err.Error())
@@ -161,8 +165,8 @@ func (a *api) createProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	id := store.NewID()
 	if _, err := a.d.DB.SQL.ExecContext(r.Context(),
-		`INSERT INTO ai_providers(id,name,kind,base_url,api_key_enc,enabled,priority,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		id, in.Name, in.Kind, strings.TrimRight(in.BaseURL, "/"), enc, b2i(enabled), prio, time.Now().UnixMilli()); err != nil {
+		`INSERT INTO ai_providers(id,name,kind,base_url,api_key_enc,enabled,priority,passthrough,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+		id, in.Name, in.Kind, strings.TrimRight(in.BaseURL, "/"), enc, b2i(enabled), prio, b2i(in.Passthrough), time.Now().UnixMilli()); err != nil {
 		httpx.Error(w, 500, err.Error())
 		return
 	}
@@ -174,12 +178,13 @@ func (a *api) createProvider(w http.ResponseWriter, r *http.Request) {
 func (a *api) patchProvider(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var in struct {
-		Name     *string `json:"name"`
-		Kind     *string `json:"kind"`
-		BaseURL  *string `json:"baseUrl"`
-		APIKey   *string `json:"apiKey"`
-		Enabled  *bool   `json:"enabled"`
-		Priority *int    `json:"priority"`
+		Name        *string `json:"name"`
+		Kind        *string `json:"kind"`
+		BaseURL     *string `json:"baseUrl"`
+		APIKey      *string `json:"apiKey"`
+		Enabled     *bool   `json:"enabled"`
+		Priority    *int    `json:"priority"`
+		Passthrough *bool   `json:"passthrough"`
 	}
 	if err := httpx.Decode(r, &in); err != nil {
 		httpx.Error(w, 400, err.Error())
@@ -221,10 +226,13 @@ func (a *api) patchProvider(w http.ResponseWriter, r *http.Request) {
 	if in.Priority != nil {
 		cur.Priority = *in.Priority
 	}
+	if in.Passthrough != nil {
+		cur.Passthrough = *in.Passthrough
+	}
 	ctx := r.Context()
 	if _, err := a.d.DB.SQL.ExecContext(ctx,
-		`UPDATE ai_providers SET name=?,kind=?,base_url=?,enabled=?,priority=? WHERE id=?`,
-		cur.Name, cur.Kind, cur.BaseURL, b2i(cur.Enabled), cur.Priority, id); err != nil {
+		`UPDATE ai_providers SET name=?,kind=?,base_url=?,enabled=?,priority=?,passthrough=? WHERE id=?`,
+		cur.Name, cur.Kind, cur.BaseURL, b2i(cur.Enabled), cur.Priority, b2i(cur.Passthrough), id); err != nil {
 		httpx.Error(w, 500, err.Error())
 		return
 	}
@@ -490,7 +498,8 @@ func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 func (a *api) deleteKey(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	var name string
-	if err := a.d.DB.SQL.QueryRowContext(r.Context(), `SELECT name FROM ai_keys WHERE id=?`, id).Scan(&name); errors.Is(err, sql.ErrNoRows) {
+	var dev sql.NullString
+	if err := a.d.DB.SQL.QueryRowContext(r.Context(), `SELECT name,device_id FROM ai_keys WHERE id=?`, id).Scan(&name, &dev); errors.Is(err, sql.ErrNoRows) {
 		httpx.Error(w, 404, "key not found")
 		return
 	} else if err != nil {
@@ -502,6 +511,9 @@ func (a *api) deleteKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.note(r.Context(), name, "AI key deleted")
+	if dev.String != "" {
+		a.d.Events.Notify(dev.String) // its harness config holds the dead key
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

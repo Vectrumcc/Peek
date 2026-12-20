@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/ai-head/internal/server/httpx"
 )
 
 const maxRequestBody = 64 << 20
@@ -42,7 +43,7 @@ var upstream = &http.Client{Transport: &http.Transport{
 	MaxIdleConnsPerHost:   16,
 	DisableCompression:    true,
 	ForceAttemptHTTP2:     true,
-}}
+}, CheckRedirect: httpx.SameHostRedirect}
 
 // ---- errors in the endpoint's own shape ----
 
@@ -128,6 +129,14 @@ func (a *api) forward(protocol, suffix string, track bool) http.HandlerFunc {
 			return
 		}
 
+		if protocol == ProtoChat && track {
+			injectIncludeUsage(body)
+		}
+		query := ""
+		if r.URL.RawQuery != "" {
+			query = "?" + r.URL.RawQuery
+		}
+
 		rec := usageRec{KeyID: keyID, DeviceID: deviceID, Model: model, Protocol: protocol, Status: "error"}
 		for i, c := range cands {
 			last := i == len(cands)-1
@@ -136,8 +145,16 @@ func (a *api) forward(protocol, suffix string, track bool) http.HandlerFunc {
 			body["model"] = b
 			out, _ := json.Marshal(body)
 
-			req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, c.BaseURL+suffix, bytes.NewReader(out))
+			req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, c.BaseURL+suffix+query, bytes.NewReader(out))
 			if err != nil {
+				if last {
+					rec.Latency = time.Since(start)
+					if track {
+						a.record(r.Context(), rec)
+					}
+					writeErr(w, protocol, http.StatusBadGateway, "api_error", "invalid upstream URL: "+c.ProviderName)
+					return
+				}
 				continue
 			}
 			a.setHeaders(req, r, c)
@@ -169,6 +186,20 @@ func (a *api) forward(protocol, suffix string, track bool) http.HandlerFunc {
 			return
 		}
 	}
+}
+
+// injectIncludeUsage asks an OpenAI-compatible upstream to append a usage
+// chunk to a streamed chat completion (otherwise streams report no tokens).
+// A client that set stream_options itself is left alone.
+func injectIncludeUsage(body map[string]json.RawMessage) {
+	var stream bool
+	if json.Unmarshal(body["stream"], &stream) != nil || !stream {
+		return
+	}
+	if _, ok := body["stream_options"]; ok {
+		return
+	}
+	body["stream_options"] = json.RawMessage(`{"include_usage":true}`)
 }
 
 func (a *api) setHeaders(req, orig *http.Request, c candidate) {
@@ -243,7 +274,7 @@ func (a *api) stream(w http.ResponseWriter, r *http.Request, resp *http.Response
 			rec.Status = "ok"
 		}
 		rec.In, rec.Out = up.In, up.Out
-		rec.Cost = float64(up.In)*c.InputPrice/1e6 + float64(up.Out)*c.OutputPrice/1e6
+		rec.Cost = up.cost(c.InputPrice, c.OutputPrice)
 		rec.Latency = time.Since(start)
 		a.record(r.Context(), rec)
 	}

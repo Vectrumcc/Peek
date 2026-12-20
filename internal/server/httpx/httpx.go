@@ -21,14 +21,34 @@ func Error(w http.ResponseWriter, status int, msg string) {
 }
 
 // Decode reads a JSON body (max 1 MiB), rejecting unknown fields and trailing data.
-func Decode(r *http.Request, v any) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, 1<<20))
+func Decode(r *http.Request, v any) error { return DecodeLimit(r, v, 1<<20) }
+
+// DecodeLimit is Decode with a caller-chosen size limit.
+func DecodeLimit(r *http.Request, v any, limit int64) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return err
 	}
 	if dec.More() {
 		return errors.New("unexpected trailing data")
+	}
+	return nil
+}
+
+// ErrCrossHostRedirect is returned by SameHostRedirect.
+var ErrCrossHostRedirect = errors.New("refusing to follow a redirect to another host")
+
+// SameHostRedirect is an http.Client CheckRedirect that refuses redirects to
+// another host (or downgrade https to http), so per-request credentials (API
+// keys, custom headers) are never re-sent to a third party.
+func SameHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	first := via[0].URL
+	if req.URL.Host != first.Host || (first.Scheme == "https" && req.URL.Scheme != "https") {
+		return ErrCrossHostRedirect
 	}
 	return nil
 }
