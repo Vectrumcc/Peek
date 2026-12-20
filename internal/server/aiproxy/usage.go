@@ -3,6 +3,7 @@ package aiproxy
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log"
 	"net/http"
 	"strconv"
@@ -36,8 +37,12 @@ func RunUsage(ctx context.Context, d *deps.Deps) {
 	}
 	t := time.NewTicker(usagePollEvery)
 	defer t.Stop()
+	loggedRejected := false
 	for {
-		if err := PollUsage(ctx, d); err != nil && ctx.Err() == nil {
+		// Once the management key is rejected PollUsage keeps returning
+		// ErrUnauthorized without a request; that was logged the first time.
+		if err := PollUsage(ctx, d); err != nil && ctx.Err() == nil && !(errors.Is(err, cliproxy.ErrUnauthorized) && loggedRejected) {
+			loggedRejected = loggedRejected || errors.Is(err, cliproxy.ErrUnauthorized)
 			log.Printf("aiproxy: usage poll: %v", err)
 		}
 		select {
@@ -72,7 +77,7 @@ func PollUsage(ctx context.Context, d *deps.Deps) error {
 		}
 		recs, err := d.AI.PopUsage(ctx, usageBatch)
 		if err != nil {
-			if err == cliproxy.ErrUnauthorized {
+			if errors.Is(err, cliproxy.ErrUnauthorized) {
 				s.mu.Lock()
 				s.rejected, s.syncErr = true, MgmtRejected
 				s.mu.Unlock()

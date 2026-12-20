@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeQueue serves /usage-queue from a list of canned records (JSON objects).
@@ -169,3 +172,35 @@ func TestUsageAPIExtraColumns(t *testing.T) {
 		t.Fatalf("%v", row)
 	}
 }
+
+func TestRunUsageLogsRejectedKeyOnce(t *testing.T) {
+	e := newEnv(t)
+	f := newFakeSidecar(t)
+	f.status = 401
+	e.useSidecar(f.URL)
+
+	var buf syncBuf
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	old := usagePollEvery
+	usagePollEvery = 2 * time.Millisecond
+	defer func() { usagePollEvery = old }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	RunUsage(ctx, e.d) // returns when ctx ends, after ~70 ticks
+	if n := strings.Count(buf.String(), "usage poll"); n != 1 {
+		t.Fatalf("logged %d times:\n%s", n, buf.String())
+	}
+	if n := f.mgmtCount(); n != 1 {
+		t.Fatalf("latched poller contacted the sidecar %d times", n)
+	}
+}
+
+type syncBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
