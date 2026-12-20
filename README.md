@@ -122,6 +122,11 @@ The hub serves its own CLI build and every CLI updates itself to the hub's versi
 instead: an exact tag `v0.2.0` becomes `0.2.0`; any other commit becomes `0.0.0-dev+<sha>`, a dev build that never
 pushes or takes updates.
 
+Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`: it publishes the hub image to GitHub Packages as
+`ghcr.io/johannso/ai-head:X.Y.Z` (and `X.Y`, `latest`; linux/amd64 and arm64) and the CLI binaries with `SHA256SUMS` to
+GitHub Releases. To run a released image instead of building, set `AIHEAD_IMAGE=ghcr.io/johannso/ai-head:X.Y.Z` in
+`.env` and run `docker compose pull aihead && docker compose up -d --no-build`.
+
 ## CLI reference
 
 | Command | |

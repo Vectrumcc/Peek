@@ -4,7 +4,8 @@ services:
       context: .
       args:
         VERSION: ${AIHEAD_VERSION:-0.1.0}
-    image: ai-head:local
+    # Set AIHEAD_IMAGE=ghcr.io/johannso/ai-head:<version> to run a released image instead of building.
+    image: ${AIHEAD_IMAGE:-ai-head:local}
     restart: unless-stopped
     ports:
       - "${AIHEAD_PORT:-8080}:8080"
