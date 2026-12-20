@@ -241,3 +241,82 @@ export interface AccessEntry {
   mcpId: string
   disabledTools: string[]
 }
+
+export type ProviderKind = 'openai' | 'anthropic'
+
+/** apiKey is masked by the server; sending the mask back keeps the stored key. */
+export interface AiProvider {
+  id: string
+  name: string
+  kind: ProviderKind
+  baseUrl: string
+  apiKey: string
+  enabled: boolean
+  priority: number
+  createdAt: number
+}
+
+export interface AiProviderBody {
+  name: string
+  kind: ProviderKind
+  baseUrl: string
+  apiKey: string
+  enabled: boolean
+  priority: number
+}
+
+/** Prices are USD per 1M tokens. */
+export interface AiModel {
+  id: string
+  providerId: string
+  model: string
+  alias: string
+  inputPrice: number
+  outputPrice: number
+}
+
+export interface AiKey {
+  id: string
+  name: string
+  deviceId: string
+  deviceName: string
+  prefix: string
+  createdAt: number
+  lastUsedAt: number | null
+}
+
+export interface AiKeyCreated {
+  id: string
+  name: string
+  key: string
+  createdAt: number
+}
+
+export interface UsageRow {
+  key: string
+  requests: number
+  inputTokens: number
+  outputTokens: number
+  cost: number
+  errors: number
+}
+
+export interface UsageResponse {
+  rows: UsageRow[]
+  totals: UsageRow
+}
+
+export interface ActivityEntry {
+  id: string
+  ts: number
+  kind: string
+  subject: string
+  message: string
+  meta: Record<string, unknown> | null
+}
+
+export interface Settings {
+  publicUrl: string
+  gitPollMinutes: number
+  effectivePublicUrl: string
+}

@@ -17,4 +17,15 @@ export const HARNESS_LABELS: Record<string, string> = {
   opencode: 'OpenCode',
 }
 
-export const harnessLabel = (h: string) => HARNESS_LABELS[h] ?? h
+export const formatDateTime = (ms: number) => new Date(ms).toLocaleString()
+
+export const formatUsd = (n: number) => (n === 0 ? '$0' : n < 0.01 ? '<$0.01' : '$' + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+
+/** 1234 -> "1.2k", 2500000 -> "2.5M". */
+export function formatCompact(n: number): string {
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M'
+  if (n >= 1_000) return (n / 1_000).toFixed(1).replace(/\.0$/, '') + 'k'
+  return String(n)
+}
+
+export const harnessLabel =(h: string) => HARNESS_LABELS[h] ?? h
