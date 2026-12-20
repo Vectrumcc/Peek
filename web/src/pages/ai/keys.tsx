@@ -18,7 +18,7 @@ import type { AiKey, AiKeyCreated, Settings } from '@/lib/types'
 
 const keysKey = ['ai', 'keys'] as const
 
-function useHubUrl() {
+export function useHubUrl() {
   const s = useQuery({ queryKey: ['settings'], queryFn: () => api.get<Settings>('/api/settings'), staleTime: 30_000 })
   return s.data?.effectivePublicUrl ?? window.location.origin
 }

@@ -245,41 +245,72 @@ export interface AccessEntry {
   disabledTools: string[]
 }
 
-export type ProviderKind = 'openai' | 'anthropic'
+export interface AiStatus {
+  configured: boolean
+  healthy: boolean
+  error: string
+  lastSync: number | null
+  accounts: number
+}
 
-/** apiKey is masked by the server; sending the mask back keeps the stored key. */
-export interface AiProvider {
+export type LoginProvider = 'claude' | 'codex' | 'antigravity'
+
+export interface AiAccount {
   id: string
-  name: string
-  kind: ProviderKind
-  baseUrl: string
-  apiKey: string
-  enabled: boolean
-  priority: number
-  /** Unknown model names fall back to this provider, unchanged and unpriced. */
-  passthrough: boolean
-  createdAt: number
+  provider: string
+  label: string
+  email: string
+  status: string
+  disabled: boolean
+  needsSignIn: boolean
+  expiresAt: number | null
 }
 
-export interface AiProviderBody {
-  name: string
-  kind: ProviderKind
-  baseUrl: string
-  apiKey: string
-  enabled: boolean
-  priority: number
-  passthrough: boolean
+export interface AiLoginStart {
+  url: string
+  state: string
 }
 
-/** Prices are USD per 1M tokens. */
+export interface AiLoginStatus {
+  status: 'ok' | 'wait' | 'error' | string
+  error: string
+}
+
+export type KeyKind = 'claude' | 'codex' | 'gemini' | 'openai-compat'
+
+/** name is the upstream model, alias what clients send. fork is preserved untouched on aliases. */
+export interface ModelAlias {
+  name: string
+  alias: string
+  fork?: boolean
+}
+
+/** keyMasked is the server's masked form; the full key is never returned. */
+export interface AiProviderKey {
+  id: string
+  kind: KeyKind
+  name: string
+  baseUrl: string
+  keyMasked: string
+  models: ModelAlias[]
+}
+
+export interface AiProviderKeyBody {
+  kind: KeyKind
+  name: string
+  baseUrl: string
+  apiKey: string
+  models: ModelAlias[]
+}
+
+/** Prices are USD per 1M tokens; price is null until set. */
 export interface AiModel {
   id: string
-  providerId: string
-  model: string
-  alias: string
-  inputPrice: number
-  outputPrice: number
+  ownedBy: string
+  price: { input: number; output: number } | null
 }
+
+export type AiAliases = Record<string, ModelAlias[]>
 
 export interface AiKey {
   id: string
@@ -305,6 +336,10 @@ export interface UsageRow {
   outputTokens: number
   cost: number
   errors: number
+  /** Set when every request in the row used the same provider. */
+  provider: string
+  cacheReadTokens: number
+  cacheCreationTokens: number
 }
 
 export interface UsageResponse {

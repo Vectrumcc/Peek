@@ -36,15 +36,18 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function UsageTable({ rows, label }: { rows: UsageRow[]; label: string }) {
+function UsageTable({ rows, label, showProvider = false }: { rows: UsageRow[]; label: string; showProvider?: boolean }) {
   return (
     <Table>
       <TableHeader>
         <TableRow>
           <TableHead>{label}</TableHead>
+          {showProvider && <TableHead>Provider</TableHead>}
           <TableHead className="text-right">Requests</TableHead>
           <TableHead className="text-right">Input tokens</TableHead>
           <TableHead className="text-right">Output tokens</TableHead>
+          <TableHead className="text-right">Cache read</TableHead>
+          <TableHead className="text-right">Cache write</TableHead>
           <TableHead className="text-right">Errors</TableHead>
           <TableHead className="text-right">Cost</TableHead>
         </TableRow>
@@ -52,16 +55,32 @@ function UsageTable({ rows, label }: { rows: UsageRow[]; label: string }) {
       <TableBody>
         {rows.map((r) => (
           <TableRow key={r.key}>
-            <TableCell className="font-medium">{r.key}</TableCell>
+            <TableCell className="max-w-64 truncate font-medium" title={r.key}>{r.key}</TableCell>
+            {showProvider && <TableCell className="text-sm text-muted-foreground">{r.provider || 'mixed'}</TableCell>}
             <TableCell className="text-right tabular-nums">{r.requests.toLocaleString()}</TableCell>
             <TableCell className="text-right tabular-nums">{formatCompact(r.inputTokens)}</TableCell>
             <TableCell className="text-right tabular-nums">{formatCompact(r.outputTokens)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatCompact(r.cacheReadTokens)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatCompact(r.cacheCreationTokens)}</TableCell>
             <TableCell className="text-right tabular-nums">{r.errors ? <span className="text-destructive">{r.errors}</span> : 0}</TableCell>
             <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsd(r.cost)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
     </Table>
+  )
+}
+
+const TICK_CHARS = 22
+
+/** Axis label that truncates long model names with an ellipsis; the full name is in the native tooltip. */
+function ModelTick({ x, y, payload }: { x?: number; y?: number; payload?: { value: string } }) {
+  const v = payload?.value ?? ''
+  return (
+    <text x={x} y={y} dy={4} textAnchor="end" className="fill-muted-foreground" fontSize={12}>
+      <title>{v}</title>
+      {v.length > TICK_CHARS ? v.slice(0, TICK_CHARS - 1) + '…' : v}
+    </text>
   )
 }
 
@@ -73,7 +92,7 @@ function CostByModel({ rows }: { rows: UsageRow[] }) {
     <ChartContainer config={costConfig} className="w-full" style={{ height: data.length * 36 + 16 }}>
       <BarChart data={data} layout="vertical" margin={{ top: 0, right: 56, bottom: 0, left: 0 }} barCategoryGap="30%">
         <XAxis type="number" hide />
-        <YAxis type="category" dataKey="key" tickLine={false} axisLine={false} width={140} tick={{ fontSize: 12 }} />
+        <YAxis type="category" dataKey="key" tickLine={false} axisLine={false} width={160} tick={<ModelTick />} />
         <ChartTooltip cursor={{ fill: 'var(--muted)', opacity: 0.5 }} content={<ChartTooltipContent hideIndicator formatter={(v) => <span className="font-mono">{formatUsd(Number(v))}</span>} />} />
         <Bar dataKey="cost" fill="var(--color-cost)" radius={[0, 4, 4, 0]} maxBarSize={24}>
           <LabelList dataKey="cost" position="right" className="fill-foreground text-xs" formatter={(v: unknown) => formatUsd(Number(v))} />
@@ -119,7 +138,7 @@ export default function UsageTab() {
             {showTable && <UsageTable rows={byDay.data!.rows} label="Day" />}
           </Panel>
           <Panel title="Cost by model"><CostByModel rows={byModel.data!.rows} /></Panel>
-          <Panel title="By model"><UsageTable rows={byModel.data!.rows} label="Model" /></Panel>
+          <Panel title="By model"><UsageTable rows={byModel.data!.rows} label="Model" showProvider /></Panel>
           <Panel title="By device"><UsageTable rows={byDevice.data!.rows} label="Device" /></Panel>
         </>
       )}

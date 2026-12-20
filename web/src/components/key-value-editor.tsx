@@ -1,4 +1,5 @@
 import { PlusIcon, XIcon } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
@@ -26,12 +27,17 @@ export function KeyValueEditor({
   keyLabel,
   keyPlaceholder,
   addLabel,
+  valuePlaceholder = 'value',
+  hint,
 }: {
   rows: KVRow[]
   onChange: (rows: KVRow[]) => void
   keyLabel: string
   keyPlaceholder: string
   addLabel: string
+  valuePlaceholder?: string
+  /** Replaces the default note about stored secrets, for editors that don't hold secrets. */
+  hint?: ReactNode
 }) {
   const set = (i: number, patch: Partial<KVRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   return (
@@ -52,7 +58,7 @@ export function KeyValueEditor({
             value={r.value}
             onChange={(e) => set(i, { value: e.target.value })}
             onFocus={(e) => r.value === MASK && e.currentTarget.select()}
-            placeholder="value"
+            placeholder={valuePlaceholder}
             aria-label={`${keyLabel} value ${i + 1}`}
             className="flex-1 font-mono text-[13px]"
             autoComplete="off"
@@ -66,9 +72,13 @@ export function KeyValueEditor({
       <Button type="button" variant="outline" size="sm" onClick={() => onChange([...rows, { key: '', value: '' }])}>
         <PlusIcon /> {addLabel}
       </Button>
-      <p className="text-xs text-muted-foreground">
-        Values are stored encrypted and never shown again; saved ones appear as <span className="font-mono">{MASK}</span>. Leave a masked value as is to keep it, type to replace it, remove the row to delete it.
-      </p>
+      {hint !== undefined ? (
+        hint && <p className="text-xs text-muted-foreground">{hint}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          Values are stored encrypted and never shown again; saved ones appear as <span className="font-mono">{MASK}</span>. Leave a masked value as is to keep it, type to replace it, remove the row to delete it.
+        </p>
+      )}
     </div>
   )
 }
