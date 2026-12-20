@@ -21,6 +21,9 @@ const GROUPS: { kind: ItemKind; title: string; icon: typeof SparklesIcon }[] = [
   { kind: 'aiproxy', title: 'AI proxy', icon: PlugIcon },
 ]
 
+const AIPROXY_HINT =
+  'Harnesses request their own model names (including background models). Each must exist as a model or alias under AI Proxy, or go to a provider with "Pass through unknown models" enabled.'
+
 export const matrixKey = (scope: Scope, id: string) => ['matrix', scope, id] as const
 
 /** Predicts the cell after a write, for the optimistic update. The server response replaces it. */
@@ -138,6 +141,14 @@ export function AssignmentMatrix({ scope, scopeId }: { scope: Scope; scopeId: st
                     <TableCell>
                       <div className="flex items-center gap-2">
                         <span className="truncate font-medium">{r.name}</span>
+                        {kind === 'aiproxy' && (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <InfoIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label={AIPROXY_HINT} />
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-xs">{AIPROXY_HINT}</TooltipContent>
+                          </Tooltip>
+                        )}
                         {kind === 'mcp' && modeById.get(r.itemId) && (
                           <Badge variant="outline" className="font-normal">
                             {modeById.get(r.itemId) === 'remote' ? 'remote via hub' : 'local'}

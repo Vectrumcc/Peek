@@ -185,7 +185,10 @@ function GitSource({ skill }: { skill: Skill }) {
       <div className="flex items-start justify-between gap-3">
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Repository</dt>
-          <dd className="break-all font-mono text-xs">{skill.gitUrl}</dd>
+          <dd className="break-all font-mono text-xs">
+            {skill.gitUrl}
+            {skill.hasCredentials && <span className="ml-2 font-sans text-muted-foreground">private (token stored)</span>}
+          </dd>
           <dt className="text-muted-foreground">Ref</dt>
           <dd className="font-mono text-xs">{skill.gitRef || 'default branch'}</dd>
           <dt className="text-muted-foreground">Path</dt>

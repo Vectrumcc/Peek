@@ -60,15 +60,16 @@ function UploadTab({ onCreated }: { onCreated: (s: Skill) => void }) {
 function GitTab({ onDone }: { onDone: (created: Skill[]) => void }) {
   const [url, setUrl] = useState('')
   const [ref, setRef] = useState('')
+  const [token, setToken] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const scan = useMutation({
-    mutationFn: () => api.post<{ skills: GitSkillFound[] | null }>('/api/skills/git/scan', { url: url.trim(), ref: ref.trim() }),
+    mutationFn: () => api.post<{ skills: GitSkillFound[] | null }>('/api/skills/git/scan', { url: url.trim(), ref: ref.trim(), token: token.trim() }),
     onSuccess: (r) => setPicked(new Set((r.skills ?? []).map((s) => s.path))),
     onError: (e) => toast.error(`Scan failed: ${e.message}`),
   })
   const found = scan.data?.skills ?? []
   const imp = useMutation({
-    mutationFn: () => api.post<GitImportResult>('/api/skills/git/import', { url: url.trim(), ref: ref.trim(), paths: [...picked] }),
+    mutationFn: () => api.post<GitImportResult>('/api/skills/git/import', { url: url.trim(), ref: ref.trim(), token: token.trim(), paths: [...picked] }),
     onSuccess: (r) => {
       const created = r.created ?? []
       const skipped = r.skipped ?? []
@@ -96,6 +97,11 @@ function GitTab({ onDone }: { onDone: (created: Skill[]) => void }) {
         <div className="space-y-1.5">
           <Label htmlFor="git-ref">Ref</Label>
           <Input id="git-ref" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="default" className="font-mono" />
+        </div>
+        <div className="col-span-2 space-y-1.5">
+          <Label htmlFor="git-token">Access token (private repos)</Label>
+          <Input id="git-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="optional" className="font-mono" />
+          <p className="text-xs text-muted-foreground">Stored encrypted on the hub and used only to clone. It never appears in the repository URL.</p>
         </div>
         <Button type="submit" variant="outline" className="col-span-2" disabled={!url.trim() || scan.isPending}>
           {scan.isPending ? 'Scanning...' : 'Scan'}

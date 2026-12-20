@@ -124,7 +124,10 @@ export interface Skill {
   name: string
   description: string
   sourceType: SkillSource
+  /** Never contains credentials; see hasCredentials. */
   gitUrl: string
+  /** Sealed git credentials are stored for the remote (private repo). */
+  hasCredentials: boolean
   gitRef: string
   gitSubpath: string
   currentHash: string
@@ -253,6 +256,8 @@ export interface AiProvider {
   apiKey: string
   enabled: boolean
   priority: number
+  /** Unknown model names fall back to this provider, unchanged and unpriced. */
+  passthrough: boolean
   createdAt: number
 }
 
@@ -263,6 +268,7 @@ export interface AiProviderBody {
   apiKey: string
   enabled: boolean
   priority: number
+  passthrough: boolean
 }
 
 /** Prices are USD per 1M tokens. */
@@ -313,6 +319,12 @@ export interface ActivityEntry {
   subject: string
   message: string
   meta: Record<string, unknown> | null
+}
+
+/** GET /api/activity: nextBefore is the cursor for the next page ("" on the last). */
+export interface ActivityPage {
+  items: ActivityEntry[]
+  nextBefore: string
 }
 
 export interface Settings {

@@ -6,6 +6,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -37,6 +38,7 @@ function ProviderDialog({ provider, open, setOpen }: { provider: AiProvider | nu
   const [apiKey, setApiKey] = useState(provider?.apiKey ?? '')
   const [priority, setPriority] = useState(String(provider?.priority ?? 100))
   const [enabled, setEnabled] = useState(provider?.enabled ?? true)
+  const [passthrough, setPassthrough] = useState(provider?.passthrough ?? false)
 
   const save = useMutation({
     mutationFn: (body: AiProviderBody) => (provider ? api.patch<AiProvider>(`/api/ai/providers/${provider.id}`, body) : api.post<AiProvider>('/api/ai/providers', body)),
@@ -50,7 +52,7 @@ function ProviderDialog({ provider, open, setOpen }: { provider: AiProvider | nu
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const prio = Number.parseInt(priority, 10)
-    save.mutate({ name: name.trim(), kind, baseUrl: baseUrl.trim(), apiKey, enabled, priority: Number.isNaN(prio) ? 100 : prio })
+    save.mutate({ name: name.trim(), kind, baseUrl: baseUrl.trim(), apiKey, enabled, passthrough, priority: Number.isNaN(prio) ? 100 : prio })
   }
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -90,6 +92,12 @@ function ProviderDialog({ provider, open, setOpen }: { provider: AiProvider | nu
               <Input id="prov-prio" type="number" className="w-28" value={priority} onChange={(e) => setPriority(e.target.value)} />
             </div>
             <label className="flex items-center gap-2 pb-2 text-sm"><Switch checked={enabled} onCheckedChange={setEnabled} /> Enabled</label>
+          </div>
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={passthrough} onCheckedChange={(v) => setPassthrough(v === true)} /> Pass through unknown models
+            </label>
+            <p className="text-xs text-muted-foreground">Requests for model names that are not listed as a model or alias go here unchanged (no price known, cost shows as $0).</p>
           </div>
           <Button type="submit" disabled={!name.trim() || save.isPending}>{save.isPending ? 'Saving...' : provider ? 'Save' : 'Add provider'}</Button>
         </form>
@@ -147,7 +155,7 @@ export default function ProvidersTab() {
               <TableBody>
                 {providers.data.map((p) => (
                   <TableRow key={p.id}>
-                    <TableCell className="font-medium">{p.name}</TableCell>
+                    <TableCell className="font-medium">{p.name}{p.passthrough && <Badge variant="outline" className="ml-2 font-normal">pass-through</Badge>}</TableCell>
                     <TableCell><Badge variant="secondary">{KIND_LABELS[p.kind]}</Badge></TableCell>
                     <TableCell className="max-w-56 truncate font-mono text-xs">{p.baseUrl || <span className="font-sans text-sm text-muted-foreground">Official API</span>}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{p.apiKey ? 'Stored' : 'None'}</TableCell>
