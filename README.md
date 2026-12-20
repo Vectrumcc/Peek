@@ -11,14 +11,17 @@ Created in [T3 Code](https://t3.codes).
 ## From zero to synced
 
 1. **Start the hub.** `docker compose up -d` (data lives in the `aihead-data` volume; UI on `http://<hub>:8080`).
-2. **Create your account.** The first visit shows the setup screen. There is a single owner; signup closes afterwards.
+2. **Create your account right away.** The first visit shows the setup screen (`/setup`). There is a single owner; signup closes
+   afterwards. Until then the setup endpoint is open to anyone who can reach the port, so complete it immediately after
+   `docker compose up`.
 3. **Add MCP servers.** MCP servers page: add stdio or remote servers by hand or paste a `mcpServers` JSON block.
 4. **Add skills.** Skills page: upload a zip/tar.gz, write one inline, or import from a git repository.
 5. **Install the CLI on a machine** (Linux amd64/arm64):
    ```sh
    curl -fsSL http://<hub>:8080/install.sh | sh -s -- --login
    ```
-6. **Approve the device** in the UI (Devices) by confirming the code the CLI prints.
+6. **Approve the device** by opening the link the CLI prints (`<hub>/activate?code=…`; or open `<hub>/activate` and type the
+   code), check the code and approve. The machine then shows up on the Devices page.
 7. **Assign per harness.** On the device page pick which skills and MCP servers each of
    `claude-code`, `codex` and `opencode` gets. Profiles let you reuse an assignment set across devices;
    per-device overrides (include/exclude) win.
@@ -34,6 +37,10 @@ Created in [T3 Code](https://t3.codes).
   page, pick its servers and copy the generated snippet. The token is shown once.
 - **AI proxy**: configure providers, models and routing in the hub; machines point their harness at the hub
   (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`) with an `aih_key_` key. Usage is tracked per day, model and device.
+  Harnesses request their own model names (including background models), so each must exist as a model or alias, or be sent
+  to a provider with **Pass through unknown models** enabled (forwarded unchanged; cost shows as $0 because no price is known).
+- **Private git skills**: enter an access token in the import dialog (or put it in the URL). It is split off the URL, stored
+  encrypted and used only for cloning.
 - **Dashboard and activity log** for devices, sync results and usage.
 
 ## What gets written where
@@ -48,8 +55,12 @@ Notes:
 
 - OpenCode also loads `~/.claude/skills`. If a skill is assigned to both `claude-code` and `opencode`, OpenCode's copy is skipped to avoid duplicates.
 - The CLI only manages what the hub assigned to it. Foreign skills and MCP entries are never modified or deleted; a name clash is reported as a conflict and skipped.
-- Before the first write to a config file the CLI saves `<file>.aihead.bak`. `aihead logout` removes what the CLI installed and restores the configs.
-- Claude Code needs the `claude` binary on `PATH` for MCP changes.
+- Before the first write to a config file the CLI saves `<file>.aihead.bak`. `aihead logout` removes the managed entries
+  and skills; it leaves the `*.aihead.bak` backups untouched (restore one by hand if you want the exact old file back).
+- A config file that receives a token or MCP env/headers is tightened to mode 0600.
+- Claude Code needs the `claude` binary on `PATH` for MCP changes. The daemon's systemd unit records your shell's `PATH`
+  (and `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` when set) at `aihead login`; run `aihead login`
+  again after changing them.
 
 ## TLS (optional)
 
@@ -77,17 +88,25 @@ curl -fsSL --cacert caddy-root.crt https://hub.example.lan/install.sh | AIHEAD_C
 
 The CA path is stored in the CLI config. Use `--cacert` / `AIHEAD_CA_FILE` (installer) the same way with `curl`.
 
+## Versions and CLI self-update
+
+The hub serves its own CLI build and every CLI updates itself to the hub's version when that is newer (semver).
+`docker compose build` stamps the image with `AIHEAD_VERSION` from `.env` (default `0.1.0`), so bump it (for example
+`AIHEAD_VERSION=0.2.0`) and rebuild to roll a new CLI out to your machines. `make docker` takes the version from git
+instead: an exact tag `v0.2.0` becomes `0.2.0`; any other commit becomes `0.0.0-dev+<sha>`, a dev build that never
+pushes or takes updates.
+
 ## CLI reference
 
 | Command | |
 |---|---|
-| `aihead login --server URL [--name N] [--cacert FILE] [--no-daemon]` | Device-code login; installs the systemd user daemon unless `--no-daemon`. `aihead --login` is an alias. |
+| `aihead login --server URL [--name N] [--cacert FILE] [--no-daemon]` | Device-code login; installs the systemd user daemon unless `--no-daemon`. `aihead --login` is an alias. Logging in again registers a new device; delete the old one in the UI. |
 | `aihead sync [--dry-run] [-v]` | Apply the hub's desired state now. |
 | `aihead status` | Show login and last sync status. |
 | `aihead import [--harness H] [--dry-run]` | Upload skills and MCP servers found on this machine to the hub. |
 | `aihead update` | Update the CLI to the hub's version. |
 | `aihead daemon` | Run the sync loop in the foreground (systemd runs this). |
-| `aihead logout` | Unlink the machine, remove managed items, restore configs. |
+| `aihead logout` | Unlink the machine and remove managed items (`*.aihead.bak` backups stay). |
 | `aihead version` | Print the version. |
 
 Installer env: `AIHEAD_INSTALL_DIR` (default `~/.local/bin`), `AIHEAD_CA_FILE`.
@@ -95,8 +114,10 @@ Installer env: `AIHEAD_INSTALL_DIR` (default `~/.local/bin`), `AIHEAD_CA_FILE`.
 ## Configuration
 
 See `.env.example`. Server variables: `AIHEAD_ADDR` (`:8080`), `AIHEAD_DATA` (`/data`), `AIHEAD_PUBLIC_URL`,
-`AIHEAD_SECRET_KEY`, `AIHEAD_BIN_DIR` (`/app/bin`). Set `AIHEAD_PUBLIC_URL` when the hub is reached through a proxy or a name
-other than the one in the request. The image includes `node`/`npx`, `uv`/`uvx` and `git` so gateway-mode stdio MCP servers and git skill imports work.
+`AIHEAD_SECRET_KEY`, `AIHEAD_BIN_DIR` (`/app/bin`), `AIHEAD_TRUSTED_PROXIES`. Set `AIHEAD_PUBLIC_URL` when the hub is reached
+through a proxy or a name other than the one in the request. Behind a reverse proxy (e.g. the bundled Caddy) set
+`AIHEAD_TRUSTED_PROXIES` to the proxy's address so the login rate limiter sees real client IPs (`X-Forwarded-For` is only
+believed from those addresses). The image includes `node`/`npx`, `uv`/`uvx` and `git` so gateway-mode stdio MCP servers and git skill imports work.
 
 ## Development
 
@@ -105,7 +126,7 @@ make web     # bun install + build the SPA into web/dist (embedded by the server
 make test    # go test ./...
 make dev     # run the server locally (AIHEAD_DATA=./data AIHEAD_BIN_DIR=./dist make dev)
 make build   # cross-compile server and CLI into dist/
-make docker  # docker compose build, version from git describe
+make docker  # docker compose build, version from the git tag (else 0.0.0-dev+<sha>)
 scripts/e2e.sh   # full end-to-end test in a throwaway compose project on :18765
 ```
 
