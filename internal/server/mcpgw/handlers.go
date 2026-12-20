@@ -99,6 +99,7 @@ type record struct {
 	Enabled                                 bool
 	DisabledTools                           []string
 	ToolsCache                              string
+	ToolsError                              string // non-empty when disabled_tools is unreadable
 	Status, LastError                       string
 	CreatedAt, UpdatedAt                    int64
 }
@@ -130,12 +131,15 @@ type ServerJSON struct {
 	OAuth         *OAuthJSON        `json:"oauth"` // null unless auth=oauth
 	Enabled       bool              `json:"enabled"`
 	DisabledTools []string          `json:"disabledTools"`
-	Tools         []ToolInfo        `json:"tools"`
-	Status        string            `json:"status"`
-	LastError     string            `json:"lastError"`
-	UsedBy        UsedBy            `json:"usedBy"`
-	CreatedAt     int64             `json:"createdAt"`
-	UpdatedAt     int64             `json:"updatedAt"`
+	// ToolsError is set when the stored disabled-tools list is corrupt: the
+	// gateway does not serve the server until the list is saved again.
+	ToolsError string     `json:"toolsError"`
+	Tools      []ToolInfo `json:"tools"`
+	Status     string     `json:"status"`
+	LastError  string     `json:"lastError"`
+	UsedBy     UsedBy     `json:"usedBy"`
+	CreatedAt  int64      `json:"createdAt"`
+	UpdatedAt  int64      `json:"updatedAt"`
 }
 
 // OAuthJSON is the OAuth sign-in state of a server (no secrets).
@@ -183,8 +187,11 @@ func (h handler) scan(r rowScanner) (*record, error) {
 		return nil, err
 	}
 	json.Unmarshal([]byte(args), &rec.Args)
-	json.Unmarshal([]byte(disabled), &rec.DisabledTools)
 	var err error
+	if rec.DisabledTools, err = parseToolList(disabled); err != nil {
+		rec.DisabledTools = nil
+		rec.ToolsError = "stored disabled tools list is unreadable: " + err.Error()
+	}
 	if rec.Env, err = openMap(h.d, envEnc); err != nil {
 		return nil, err
 	}
@@ -220,7 +227,7 @@ func (h handler) toJSON(r *http.Request, rec *record) (*ServerJSON, error) {
 	out := &ServerJSON{ID: rec.ID, Name: rec.Name, Mode: rec.Mode, Transport: rec.Transport, Command: rec.Command,
 		Args: rec.Args, Env: maskMap(rec.Env), URL: rec.URL, Headers: maskMap(rec.Headers), Auth: rec.Auth,
 		Enabled:       rec.Enabled,
-		DisabledTools: rec.DisabledTools, Tools: []ToolInfo{}, Status: normStatus(rec.Status), LastError: rec.LastError,
+		DisabledTools: rec.DisabledTools, ToolsError: rec.ToolsError, Tools: []ToolInfo{}, Status: normStatus(rec.Status), LastError: rec.LastError,
 		CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}
 	if out.Args == nil {
 		out.Args = []string{}
@@ -339,7 +346,7 @@ func validate(rec *record) string {
 	return ""
 }
 
-func isUnique(err error) bool { return err != nil && strings.Contains(err.Error(), "UNIQUE") }
+func isUnique(err error) bool { return store.IsUnique(err) }
 
 var errExists = errors.New("an MCP server with this name already exists")
 
@@ -783,7 +790,7 @@ func (h handler) putTools(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	rec.DisabledTools = dis
+	rec.DisabledTools, rec.ToolsError = dis, ""
 	h.m.NotifyToolsChanged(rec.ID)
 	h.respond(w, r, 200, rec)
 }

@@ -33,11 +33,12 @@ const (
 )
 
 var (
-	ErrSetupDone      = errors.New("setup already completed")
-	ErrBadCredentials = errors.New("invalid username or password")
-	ErrWeakPassword   = errors.New("password must be at least 8 characters")
-	ErrRateLimited    = errors.New("too many failed attempts")
-	ErrBadSetupCode   = errors.New("invalid setup code")
+	ErrSetupDone        = errors.New("setup already completed")
+	ErrBadCredentials   = errors.New("invalid username or password")
+	ErrWeakPassword     = errors.New("password must be at least 8 characters")
+	ErrUsernameRequired = errors.New("username required")
+	ErrRateLimited      = errors.New("too many failed attempts")
+	ErrBadSetupCode     = errors.New("invalid setup code")
 )
 
 type User struct {
@@ -110,7 +111,7 @@ func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
 func (s *Service) Setup(ctx context.Context, user, pass string) error {
 	user = strings.TrimSpace(user)
 	if user == "" {
-		return errors.New("username required")
+		return ErrUsernameRequired
 	}
 	if len(pass) < MinPasswordLen {
 		return ErrWeakPassword
@@ -273,7 +274,7 @@ func MountPublic(r chi.Router, d *deps.Deps, svc *Service) {
 			httpx.Error(w, 409, err.Error())
 			return
 		case err != nil:
-			if errors.Is(err, ErrWeakPassword) || err.Error() == "username required" {
+			if errors.Is(err, ErrWeakPassword) || errors.Is(err, ErrUsernameRequired) {
 				httpx.Error(w, 400, err.Error())
 			} else {
 				httpx.Error(w, 500, "internal error")

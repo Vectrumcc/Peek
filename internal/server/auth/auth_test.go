@@ -97,6 +97,14 @@ func TestSetupShortPassword(t *testing.T) {
 	}
 }
 
+func TestSetupBlankUsername(t *testing.T) {
+	ts := newSrv(t)
+	r, b := do(t, "POST", ts.URL+"/api/setup", `{"username":"  ","password":"supersecret","setupCode":"`+code0(ts)+`"}`, nil)
+	if r.StatusCode != 400 || !strings.Contains(b, "username required") {
+		t.Fatalf("got %d %s", r.StatusCode, b)
+	}
+}
+
 func TestLoginLogoutMe(t *testing.T) {
 	ts := newSrv(t)
 	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)

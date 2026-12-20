@@ -62,7 +62,7 @@ func profileDevices(ctx context.Context, db *store.DB, profileID string) ([]stri
 	return out, rows.Err()
 }
 
-func isUnique(err error) bool { return err != nil && strings.Contains(err.Error(), "UNIQUE") }
+func isUnique(err error) bool { return store.IsUnique(err) }
 
 type handler struct{ d *deps.Deps }
 
@@ -251,18 +251,20 @@ func validHarness(s string) bool {
 	return false
 }
 
-func (h handler) validate(ctx context.Context, scope string, b assignmentBody) string {
+// validate checks an assignment request. It returns the HTTP status and
+// message to answer with, or 0 when the request is fine.
+func (h handler) validate(ctx context.Context, scope string, b assignmentBody) (int, string) {
 	if !validHarness(b.Harness) {
-		return "invalid harness"
+		return 400, "invalid harness"
 	}
 	switch b.Effect {
 	case EffectInclude, EffectInherit:
 	case EffectExclude:
 		if scope == ScopeProfile {
-			return "profiles accept only include or inherit"
+			return 400, "profiles accept only include or inherit"
 		}
 	default:
-		return "invalid effect"
+		return 400, "invalid effect"
 	}
 	var table string
 	switch b.ItemKind {
@@ -272,24 +274,29 @@ func (h handler) validate(ctx context.Context, scope string, b assignmentBody) s
 		table = "mcp_servers"
 	case KindAIProxy:
 		if b.ItemID != "" {
-			return "aiproxy itemId must be empty"
+			return 400, "aiproxy itemId must be empty"
 		}
 	default:
-		return "invalid itemKind"
+		return 400, "invalid itemKind"
 	}
 	if table != "" {
 		var n int
-		h.d.DB.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE id=?`, b.ItemID).Scan(&n)
+		if err := h.d.DB.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+table+` WHERE id=?`, b.ItemID).Scan(&n); err != nil {
+			return 500, "internal error"
+		}
 		if n == 0 {
-			return "item not found"
+			if b.Effect == EffectInherit { // the item went away after the matrix was loaded
+				return 404, "item not found (it may have been deleted)"
+			}
+			return 400, "item not found"
 		}
 	}
 	if b.PinHash != "" {
 		if scope != ScopeDevice || b.ItemKind != KindSkill || b.Effect != EffectInclude {
-			return "pinHash is only allowed for device skill includes"
+			return 400, "pinHash is only allowed for device skill includes"
 		}
 	}
-	return ""
+	return 0, ""
 }
 
 func (h handler) putAssignment(scope string) http.HandlerFunc {
@@ -327,8 +334,8 @@ func (h handler) putAssignment(scope string) http.HandlerFunc {
 				return
 			}
 		}
-		if msg := h.validate(ctx, scope, b); msg != "" {
-			httpx.Error(w, 400, msg)
+		if status, msg := h.validate(ctx, scope, b); status != 0 {
+			httpx.Error(w, status, msg)
 			return
 		}
 		var err error

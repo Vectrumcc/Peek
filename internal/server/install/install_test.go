@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,8 +16,12 @@ import (
 )
 
 func newServer(t *testing.T, binDir string) *httptest.Server {
+	return newServerTrusting(t, binDir, nil)
+}
+
+func newServerTrusting(t *testing.T, binDir string, trusted []netip.Prefix) *httptest.Server {
 	t.Helper()
-	s, err := server.New(server.Config{DataDir: t.TempDir(), BinDir: binDir,
+	s, err := server.New(server.Config{DataDir: t.TempDir(), BinDir: binDir, TrustedProxies: trusted,
 		DistFS: fstest.MapFS{"index.html": {Data: []byte("spa")}}})
 	if err != nil {
 		t.Fatal(err)
@@ -53,10 +58,16 @@ func TestInstallScriptHasHubURL(t *testing.T) {
 	if !strings.Contains(body, "AIHEAD_CA_FILE") || !strings.Contains(body, "--login") {
 		t.Fatal("missing flags")
 	}
-	// forwarded proto picks https
+	// X-Forwarded-Proto from an untrusted client is ignored
 	_, body = get(t, ts.URL+"/install.sh", map[string]string{"X-Forwarded-Proto": "https"})
+	if !strings.Contains(body, "HUB_URL='http://") {
+		t.Fatal("untrusted forwarded proto picked https")
+	}
+	// ... but a trusted proxy's picks https
+	trusted := newServerTrusting(t, t.TempDir(), []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
+	_, body = get(t, trusted.URL+"/install.sh", map[string]string{"X-Forwarded-Proto": "https"})
 	if !strings.Contains(body, "HUB_URL='https://") {
-		t.Fatal("expected https hub url")
+		t.Fatal("expected https hub url from a trusted proxy")
 	}
 }
 

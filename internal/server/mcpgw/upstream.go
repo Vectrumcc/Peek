@@ -27,7 +27,17 @@ var (
 	IdleTimeout    = 15 * time.Minute // idle stdio processes are stopped
 	BackoffMin     = time.Second      // first reconnect delay after a failure
 	BackoffMax     = 30 * time.Second
+	// A connect that hangs (rather than fails) costs its caller the whole
+	// timeout, so it backs off much longer than a plain failure.
+	HangBackoffMin = 10 * time.Second
+	HangBackoffMax = 5 * time.Minute
 )
+
+// hangError marks a connect that ran out of time (its own timeout or the
+// caller's deadline) instead of failing; the message is the wrapped error's.
+type hangError struct{ error }
+
+func (h hangError) Unwrap() error { return h.error }
 
 // stopTimeout bounds how long closing a stdio upstream waits for the process
 // to exit after its stdin is closed before it is sent SIGTERM.
@@ -51,7 +61,8 @@ type upstream struct {
 	session    *mcp.ClientSession
 	stderr     *tailBuffer
 	connecting chan struct{} // non-nil while a connect is in progress
-	failures   int
+	failures   int           // consecutive failures, for the BackoffMin schedule
+	hangs      int           // consecutive hanging connects, for the HangBackoffMin schedule
 	retryAt    time.Time
 	lastErr    string
 	status     string // as persisted: ok|error|needs_reauth|unknown
@@ -160,8 +171,10 @@ func (u *upstream) connect(parent context.Context) (*mcp.ClientSession, *tailBuf
 		switch {
 		case errors.Is(parent.Err(), context.DeadlineExceeded):
 			err = fmt.Errorf("connect timed out after %s (caller deadline)", time.Since(start).Round(time.Millisecond))
+			err = hangError{err}
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			err = fmt.Errorf("connect timed out after %s", ConnectTimeout)
+			err = hangError{err}
 		}
 		return nil, nil, withStderr(fmt.Errorf("connect: %w", err), tail)
 	}
@@ -240,14 +253,17 @@ func (u *upstream) acquire(ctx context.Context) (*mcp.ClientSession, error) {
 			return nil, ErrClosed
 		}
 		if err != nil {
-			if ctx.Err() == nil { // a caller giving up is not an upstream failure
-				u.failLocked(err)
+			// A caller cancelling is not an upstream failure, but a connect
+			// that outlasted the caller's deadline is: back off instead of
+			// starting another doomed connect on the next request.
+			if hang := isHang(err); hang || ctx.Err() == nil {
+				u.failLocked(err, hang)
 			}
 			u.mu.Unlock()
 			return nil, err
 		}
 		u.session, u.stderr = cs, tail
-		u.failures, u.retryAt, u.lastErr = 0, time.Time{}, ""
+		u.failures, u.hangs, u.retryAt, u.lastErr = 0, 0, time.Time{}, ""
 		u.inflight++
 		u.lastUse = time.Now()
 		u.mu.Unlock()
@@ -273,7 +289,7 @@ func (u *upstream) fail(cs *mcp.ClientSession, err error) {
 		return
 	}
 	u.session = nil
-	u.failLocked(err)
+	u.failLocked(err, false)
 	u.mu.Unlock()
 	u.m.closeSession(cs)
 }
@@ -293,18 +309,36 @@ func (u *upstream) reauthLocked() error {
 	return err
 }
 
-// failLocked schedules the reconnect backoff (BackoffMin doubling up to
-// BackoffMax) and persists the error status. A failure caused by a lost
-// OAuth sign-in is recorded as needs_reauth instead (no backoff: acquire
-// fails fast until the owner signs in again).
-func (u *upstream) failLocked(err error) {
+func isHang(err error) bool {
+	var h hangError
+	return errors.As(err, &h)
+}
+
+// backoff is min doubled for each failure after the first, capped at max.
+func backoff(minD, maxD time.Duration, failures int) time.Duration {
+	d := minD << (failures - 1)
+	if d > maxD || d <= 0 {
+		return maxD
+	}
+	return d
+}
+
+// failLocked schedules the reconnect backoff and persists the error status:
+// BackoffMin doubling up to BackoffMax, or for a hanging connect
+// HangBackoffMin up to HangBackoffMax. A failure caused by a lost OAuth
+// sign-in is recorded as needs_reauth instead (no backoff: acquire fails
+// fast until the owner signs in again).
+func (u *upstream) failLocked(err error, hang bool) {
 	if u.reauthLocked() != nil {
 		return
 	}
-	u.failures++
-	d := BackoffMin << (u.failures - 1)
-	if d > BackoffMax || d <= 0 {
-		d = BackoffMax
+	var d time.Duration
+	if hang {
+		u.hangs++
+		d = backoff(HangBackoffMin, HangBackoffMax, u.hangs)
+	} else {
+		u.failures++
+		d = backoff(BackoffMin, BackoffMax, u.failures)
 	}
 	u.retryAt = time.Now().Add(d)
 	u.lastErr = err.Error()

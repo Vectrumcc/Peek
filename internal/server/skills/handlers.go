@@ -195,6 +195,7 @@ func (h handler) editable(w http.ResponseWriter, r *http.Request) (*Skill, bool)
 }
 
 func (h handler) patch(w http.ResponseWriter, r *http.Request) {
+	defer lockSkill(chi.URLParam(r, "id"))() // read-modify-write below must not interleave
 	sk, ok := h.editable(w, r)
 	if !ok {
 		return
@@ -220,8 +221,9 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request) {
 	h.save(w, r, sk, files)
 }
 
+// save stores files as the skill's next version; the caller holds the skill's lock.
 func (h handler) save(w http.ResponseWriter, r *http.Request, sk *Skill, files map[string]File) {
-	if _, changed, err := h.s.SaveVersion(r.Context(), sk.ID, files); err != nil {
+	if _, changed, err := h.s.saveVersion(r.Context(), sk.ID, files); err != nil {
 		h.fail(w, err)
 		return
 	} else if changed {
@@ -286,6 +288,7 @@ func (h handler) file(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) putFiles(w http.ResponseWriter, r *http.Request) {
+	defer lockSkill(chi.URLParam(r, "id"))() // read-modify-write below must not interleave
 	sk, ok := h.editable(w, r)
 	if !ok {
 		return

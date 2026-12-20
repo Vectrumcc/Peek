@@ -3,6 +3,7 @@ package mcpgw
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 // A Reload that lands between get's row read and its install must win: the
@@ -31,5 +32,18 @@ VALUES('s1','s1','remote','stdio','/nonexistent/x',1,1)`); err != nil {
 	}
 	if !fired {
 		t.Fatal("hook not called")
+	}
+}
+
+func TestBackoffSchedule(t *testing.T) {
+	want := []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second,
+		5 * time.Minute, 5 * time.Minute}
+	for i, w := range want {
+		if got := backoff(HangBackoffMin, HangBackoffMax, i+1); got != w {
+			t.Errorf("hang failure %d: %v, want %v", i+1, got, w)
+		}
+	}
+	if got := backoff(HangBackoffMin, HangBackoffMax, 200); got != HangBackoffMax {
+		t.Errorf("overflowing shift: %v", got)
 	}
 }

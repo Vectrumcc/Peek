@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -81,5 +82,57 @@ func TestSettingsAPI(t *testing.T) {
 	_, m = do("PUT", "/api/settings", `{"publicUrl":""}`)
 	if m["gitPollMinutes"] != float64(15) || m["effectivePublicUrl"] != "http://env.example" {
 		t.Fatalf("%v", m)
+	}
+}
+
+// The effective public URL takes its scheme from X-Forwarded-Proto only when
+// the request came from a trusted proxy.
+func TestEffectivePublicURLForwardedProto(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trusted []netip.Prefix
+		want    string
+	}{
+		{"untrusted", nil, "http://hub.example"},
+		{"trusted", []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}, "https://hub.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := server.New(server.Config{DataDir: t.TempDir(), TrustedProxies: tc.trusted,
+				DistFS: fstest.MapFS{"index.html": {Data: []byte("spa")}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts := httptest.NewServer(s.Handler())
+			t.Cleanup(func() { ts.Close(); s.MCP.Close(); s.DB.SQL.Close() })
+			do := func(method, path, body string, cookie *http.Cookie) (*http.Response, map[string]any) {
+				req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+				req.Host = "hub.example"
+				req.Header.Set("X-Forwarded-Proto", "https")
+				if cookie != nil {
+					req.AddCookie(cookie)
+				}
+				req.Header.Set("X-Requested-With", "aihead")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer resp.Body.Close()
+				b, _ := io.ReadAll(resp.Body)
+				m := map[string]any{}
+				json.Unmarshal(b, &m)
+				return resp, m
+			}
+			resp, _ := do("POST", "/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`, nil)
+			var cookie *http.Cookie
+			for _, c := range resp.Cookies() {
+				if c.Name == "aihead_session" {
+					cookie = c
+				}
+			}
+			_, m := do("GET", "/api/settings", "", cookie)
+			if m["effectivePublicUrl"] != tc.want {
+				t.Fatalf("effectivePublicUrl = %v, want %s", m["effectivePublicUrl"], tc.want)
+			}
+		})
 	}
 }

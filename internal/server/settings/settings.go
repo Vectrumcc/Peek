@@ -84,7 +84,10 @@ func (s *Store) GitPollMinutes() int {
 }
 
 // ResolvePublicURL: settings.public_url, then envURL, then scheme://Host of r.
-func (s *Store) ResolvePublicURL(envURL string, r *http.Request) string {
+// isHTTPS says whether r arrived over HTTPS (TLS, or a trusted proxy's
+// X-Forwarded-Proto); the caller decides, since forwarded headers from
+// untrusted clients must not pick the scheme.
+func (s *Store) ResolvePublicURL(envURL string, r *http.Request, isHTTPS bool) string {
 	if v := s.Get(KeyPublicURL); v != "" {
 		return strings.TrimRight(v, "/")
 	}
@@ -92,7 +95,7 @@ func (s *Store) ResolvePublicURL(envURL string, r *http.Request) string {
 		return strings.TrimRight(envURL, "/")
 	}
 	scheme := "http"
-	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+	if isHTTPS {
 		scheme = "https"
 	}
 	return scheme + "://" + r.Host

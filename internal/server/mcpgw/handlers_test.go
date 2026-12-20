@@ -22,6 +22,7 @@ type mcpJSON struct {
 	Headers       map[string]string `json:"headers"`
 	Enabled       bool              `json:"enabled"`
 	DisabledTools []string          `json:"disabledTools"`
+	ToolsError    string            `json:"toolsError"`
 	Tools         []struct {
 		Name        string `json:"name"`
 		Description string `json:"description"`
@@ -392,5 +393,34 @@ func TestFailedTestLogsOnce(t *testing.T) {
 	e.s.DB.SQL.QueryRow(`SELECT COUNT(*) FROM activity WHERE kind='mcp'`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("activity entries = %d, want 1", n)
+	}
+}
+
+func TestCorruptDisabledToolsSurfacesToolsError(t *testing.T) {
+	e := newEnv(t)
+	id := e.addServer("broken", "stdio", stdioFake, nil, nil, "", nil)
+	var g mcpJSON
+	e.json("GET", "/api/mcp/"+id, "", 200, &g)
+	if g.ToolsError != "" || len(g.DisabledTools) != 0 {
+		t.Fatalf("healthy server: %+v", g)
+	}
+	e.exec(`UPDATE mcp_servers SET disabled_tools='{not json' WHERE id=?`, id)
+	e.json("GET", "/api/mcp/"+id, "", 200, &g)
+	if !strings.Contains(g.ToolsError, "unreadable") || len(g.DisabledTools) != 0 {
+		t.Fatalf("corrupt list not reported: %+v", g)
+	}
+	var list []mcpJSON
+	e.json("GET", "/api/mcp", "", 200, &list)
+	if len(list) != 1 || list[0].ToolsError == "" {
+		t.Fatalf("list = %+v", list)
+	}
+	// Saving the list again repairs it.
+	e.json("PUT", "/api/mcp/"+id+"/tools", `{"disabledTools":[]}`, 200, &g)
+	if g.ToolsError != "" {
+		t.Fatalf("toolsError after repair: %q", g.ToolsError)
+	}
+	e.json("GET", "/api/mcp/"+id, "", 200, &g)
+	if g.ToolsError != "" {
+		t.Fatalf("toolsError persisted after repair: %q", g.ToolsError)
 	}
 }

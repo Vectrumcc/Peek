@@ -363,3 +363,49 @@ func TestImportSkipsExisting(t *testing.T) {
 		t.Fatalf("http entry kept env: %q", envEnc)
 	}
 }
+
+func TestReportRejectsUnknownHarness(t *testing.T) {
+	e := newEnv(t)
+	for name, rep := range map[string]protocol.SyncReport{
+		"harnesses": {Harnesses: []protocol.Harness{"claude-code", "vim"}},
+		"results": {Harnesses: []protocol.Harness{"codex"},
+			Results: []protocol.ItemResult{{Harness: "emacs", Kind: "skill", Name: "a", Action: "installed"}}},
+	} {
+		b, _ := json.Marshal(rep)
+		if resp, body := e.req("POST", "/api/agent/report", b); resp.StatusCode != 400 || !strings.Contains(string(body), "unknown harness") {
+			t.Fatalf("%s: report = %d %s", name, resp.StatusCode, body)
+		}
+	}
+	var report string
+	e.s.DB.SQL.QueryRow(`SELECT COALESCE(last_report,'') FROM devices WHERE id=?`, e.devID).Scan(&report)
+	var hs string
+	e.s.DB.SQL.QueryRow(`SELECT harnesses FROM devices WHERE id=?`, e.devID).Scan(&hs)
+	if report != "" || hs != `["claude-code","codex"]` {
+		t.Fatalf("rejected report was stored: %q %q", report, hs)
+	}
+}
+
+func TestImportDropsStdioHeadersAndRemoteEnv(t *testing.T) {
+	e := newEnv(t)
+	req := protocol.ImportRequest{MCPs: []protocol.ImportMCP{
+		{Harness: "claude-code", Entry: protocol.MCPEntry{Name: "local-one", Type: "stdio", Command: "npx", Args: []string{"a"},
+			Env: map[string]string{"K": "v"}, Headers: map[string]string{"Authorization": "Bearer stray"}, URL: "https://stray/mcp"}},
+		{Harness: "codex", Entry: protocol.MCPEntry{Name: "remote-one", Type: "http", URL: "https://w/mcp",
+			Headers: map[string]string{"A": "b"}, Env: map[string]string{"STRAY": "env"}, Command: "stray", Args: []string{"x"}}},
+	}}
+	b, _ := json.Marshal(req)
+	if resp, body := e.req("POST", "/api/agent/import", b); resp.StatusCode != 200 {
+		t.Fatalf("import = %d %s", resp.StatusCode, body)
+	}
+	row := func(name string) (url, command, args, envEnc, hdrEnc string) {
+		e.s.DB.SQL.QueryRow(`SELECT COALESCE(url,''), COALESCE(command,''), COALESCE(args,''), COALESCE(env_enc,''), COALESCE(headers_enc,'') FROM mcp_servers WHERE name=?`, name).
+			Scan(&url, &command, &args, &envEnc, &hdrEnc)
+		return
+	}
+	if url, cmd, _, env, hdr := row("local-one"); url != "" || cmd != "npx" || env == "" || hdr != "" {
+		t.Fatalf("stdio entry: url=%q cmd=%q env=%q hdr=%q", url, cmd, env, hdr)
+	}
+	if url, cmd, args, env, hdr := row("remote-one"); url == "" || cmd != "" || args != "[]" || env != "" || hdr == "" {
+		t.Fatalf("http entry: url=%q cmd=%q args=%q env=%q hdr=%q", url, cmd, args, env, hdr)
+	}
+}

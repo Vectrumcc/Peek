@@ -3,8 +3,10 @@ package mcpgw_test
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -254,5 +256,92 @@ func TestIdleStdioStopped(t *testing.T) {
 	}
 	if st, _ := e.status(id); st == "error" {
 		t.Fatal("idle stop must not mark the server as errored")
+	}
+}
+
+// holdListener accepts TCP connections and never answers; it counts them.
+func holdListener(t *testing.T) (url string, conns func() int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var held []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			held = append(held, c)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		mu.Lock()
+		for _, c := range held {
+			c.Close()
+		}
+		mu.Unlock()
+	})
+	return "http://" + ln.Addr().String() + "/mcp", func() int { mu.Lock(); defer mu.Unlock(); return len(held) }
+}
+
+func TestHangingConnectBacksOff(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ctx  func() (context.Context, context.CancelFunc)
+	}{
+		{"own timeout", func() (context.Context, context.CancelFunc) { return context.WithCancel(context.Background()) }},
+		{"caller deadline", func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 300*time.Millisecond)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setVar(t, &mcpgw.ConnectTimeout, 300*time.Millisecond)
+			e := newEnv(t)
+			url, conns := holdListener(t) // after newEnv: its connections close before the manager shuts down
+			id := e.addServer("hang", "http", "", nil, nil, url, nil)
+			m := e.s.MCP
+
+			ctx, cancel := tc.ctx()
+			if _, err := m.Tools(ctx, id); err == nil || !strings.Contains(err.Error(), "timed out") {
+				t.Fatalf("first call: %v", err)
+			}
+			cancel()
+			dialed := conns() // one connect attempt may open more than one connection
+			if dialed == 0 {
+				t.Fatal("first call never dialed")
+			}
+			if st, le := e.status(id); st != "error" || !strings.Contains(le, "timed out") {
+				t.Fatalf("status = %q %q", st, le)
+			}
+			// Later requests fail at once, without another connect attempt.
+			for i := 0; i < 5; i++ {
+				start := time.Now()
+				_, err := m.Tools(context.Background(), id)
+				if err == nil || !strings.Contains(err.Error(), "retrying in") {
+					t.Fatalf("call %d during backoff: %v", i, err)
+				}
+				if el := time.Since(start); el > 100*time.Millisecond {
+					t.Fatalf("call %d during backoff took %v", i, el)
+				}
+			}
+			if n := conns(); n != dialed {
+				t.Fatalf("%d connections after %d: every request rebuilt the connection", n, dialed)
+			}
+			// The UI's test button ignores the backoff and tries again.
+			ctx, cancel = context.WithTimeout(context.Background(), 300*time.Millisecond)
+			defer cancel()
+			if _, err := m.Refresh(ctx, id); err == nil {
+				t.Fatal("refresh against a hanging upstream succeeded")
+			}
+			if n := conns(); n <= dialed {
+				t.Fatalf("refresh did not try again (%d connections)", n)
+			}
+		})
 	}
 }

@@ -102,6 +102,11 @@ func (a *api) proxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, http.StatusServiceUnavailable, "server_error", "AI proxy not configured")
 		return
 	}
+	// HTTP/1 servers stop reading the request body once the response starts.
+	// The reverse proxy's transport is still sending it when the sidecar
+	// answers early (or streams from the first byte), and the resulting
+	// read error would kill the upstream connection and truncate the stream.
+	http.NewResponseController(w).EnableFullDuplex()
 	(&httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)

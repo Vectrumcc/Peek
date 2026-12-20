@@ -171,6 +171,10 @@ func TestProxyStreamsAndPassesEncoding(t *testing.T) {
 	zw.Write([]byte("data: hello\n\n"))
 	zw.Close()
 	chunks := [][]byte{gz.Bytes()[:5], gz.Bytes()[5:12], gz.Bytes()[12:]}
+	// The upstream holds back everything after the first chunk until the test
+	// has read that chunk through the proxy, proving the stream is flushed
+	// without relying on timing.
+	firstRead := make(chan struct{})
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Content-Encoding", "gzip")
@@ -179,29 +183,34 @@ func TestProxyStreamsAndPassesEncoding(t *testing.T) {
 		for i, c := range chunks {
 			w.Write(c)
 			w.(http.Flusher).Flush()
-			if i < len(chunks)-1 {
-				time.Sleep(100 * time.Millisecond)
+			if i == 0 {
+				select {
+				case <-firstRead:
+				case <-r.Context().Done():
+					return
+				case <-time.After(10 * time.Second):
+					return
+				}
 			}
 		}
 	}))
 	defer up.Close()
 	e.useSidecar(up.URL)
 
-	start := time.Now()
 	h := e.bearer()
 	h["Accept-Encoding"] = "gzip"
 	resp := e.do("POST", "/v1/messages", `{}`, h)
 	defer resp.Body.Close()
 	buf := make([]byte, 64)
 	n, err := resp.Body.Read(buf)
-	first := time.Since(start)
 	if err != nil || n == 0 {
 		t.Fatalf("first read: %d %v", n, err)
 	}
-	if first > 150*time.Millisecond {
-		t.Fatalf("first chunk after %v: not streamed", first)
+	close(firstRead)
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the rest of the stream: %v", err)
 	}
-	rest, _ := io.ReadAll(resp.Body)
 	if got := append(buf[:n:n], rest...); !bytes.Equal(got, gz.Bytes()) {
 		t.Fatalf("body differs: %x vs %x", got, gz.Bytes())
 	}

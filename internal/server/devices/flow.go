@@ -149,7 +149,7 @@ func (s *Service) CreateCode(ctx context.Context, info CodeInfo) (deviceCode, us
 		if err == nil {
 			return deviceCode, userCode, nil
 		}
-		if !strings.Contains(err.Error(), "UNIQUE") {
+		if !store.IsUnique(err) {
 			return "", "", err
 		}
 	}

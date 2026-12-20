@@ -55,7 +55,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	d := &deps.Deps{Cfg: cfg, DB: db, Box: crypto.Box{Key: key},
 		Events: events.New(), Activity: activity.New(db), Settings: settings.New(db)}
-	d.PublicURL = func(r *http.Request) string { return d.Settings.ResolvePublicURL(cfg.PublicURL, r) }
+	d.PublicURL = func(r *http.Request) string {
+		return d.Settings.ResolvePublicURL(cfg.PublicURL, r, deps.RequestIsHTTPS(r, cfg.TrustedProxies))
+	}
 	if err := skills.NewService(d).MigrateGitCredentials(context.Background()); err != nil {
 		db.SQL.Close()
 		return nil, fmt.Errorf("migrate git credentials: %w", err)

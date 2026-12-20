@@ -322,6 +322,46 @@ func TestAssignmentValidationAndMatrix(t *testing.T) {
 	}
 }
 
+func TestInheritOnDeletedItemIs404(t *testing.T) {
+	e := newEnv(t)
+	e.skill("s1")
+	e.device("d1", "", "codex")
+	e.exec(`DELETE FROM skills WHERE id='s1'`)
+	code, body := e.do("PUT", "/api/devices/d1/assignments", `{"harness":"codex","itemKind":"skill","itemId":"s1","effect":"inherit"}`)
+	if code != 404 || !strings.Contains(body, "deleted") {
+		t.Fatalf("got %d %s", code, body)
+	}
+}
+
+func TestAssignmentValidationDBErrorIs500(t *testing.T) {
+	e := newEnv(t)
+	e.device("d1", "", "codex")
+	e.exec(`ALTER TABLE skills RENAME TO skills_gone`) // the item lookup now fails with a scan error
+	code, body := e.do("PUT", "/api/devices/d1/assignments", `{"harness":"codex","itemKind":"skill","itemId":"s1","effect":"include"}`)
+	if code != 500 || strings.Contains(body, "skills") {
+		t.Fatalf("got %d %s", code, body)
+	}
+}
+
+func TestDevicesWithItemHonoursExclude(t *testing.T) {
+	e := newEnv(t)
+	e.profile("p1")
+	e.skill("s1")
+	e.device("d1", "p1", "claude-code")
+	e.device("d2", "p1", "claude-code")
+	e.device("d3", "", "claude-code")
+	e.assign("profile", "p1", "claude-code", "skill", "s1", "include", "")
+	e.assign("device", "d1", "claude-code", "skill", "s1", "exclude", "") // d1 opts out of the profile's include
+	e.assign("device", "d3", "claude-code", "skill", "s1", "include", "")
+	devs, err := assign.DevicesWithItem(context.Background(), e.s.DB, "skill", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !eq(devs, []string{"d2", "d3"}) {
+		t.Fatalf("got %v, want [d2 d3]", devs)
+	}
+}
+
 func TestProfilesCRUD(t *testing.T) {
 	e := newEnv(t)
 	code, body := e.do("POST", "/api/profiles", `{"name":"work"}`)

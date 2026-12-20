@@ -56,6 +56,16 @@ func validateGitSource(rawURL, ref string) error {
 	return nil
 }
 
+// validate refuses credentials the git credential protocol cannot carry: a
+// line break would end the value early and let the rest inject further
+// protocol lines.
+func (a *GitAuth) validate() error {
+	if a != nil && strings.ContainsAny(a.Username+a.Password, "\r\n") {
+		return InvalidError("token contains a line break")
+	}
+	return nil
+}
+
 // GitAuth holds basic-auth credentials for an http(s) git remote. They are
 // stored sealed, never inside the URL.
 type GitAuth struct {
@@ -79,6 +89,9 @@ func SplitGitURL(rawURL, token string) (clean string, auth *GitAuth, err error) 
 				return "", nil, InvalidError("invalid git url")
 			}
 			auth = &GitAuth{Username: defaultTokenUser, Password: token}
+			if err := auth.validate(); err != nil {
+				return "", nil, err
+			}
 		}
 		return clean, auth, nil
 	}
@@ -93,6 +106,9 @@ func SplitGitURL(rawURL, token string) (clean string, auth *GitAuth, err error) 
 	if auth.Password == "" && !strings.Contains(u.User.String(), ":") {
 		// https://token@host/repo: the single userinfo part is the secret.
 		auth = &GitAuth{Username: defaultTokenUser, Password: u.User.Username()}
+	}
+	if err := auth.validate(); err != nil {
+		return "", nil, err
 	}
 	u.User = nil
 	return u.String(), auth, nil
@@ -123,6 +139,9 @@ func gitAuthEnv(rawURL string, auth *GitAuth) []string {
 func cloneRepo(ctx context.Context, rawURL, ref string, auth *GitAuth) (dir string, cleanup func(), err error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if err := validateGitSource(rawURL, ref); err != nil {
+		return "", nil, err
+	}
+	if err := auth.validate(); err != nil { // stored credentials too, not only fresh input
 		return "", nil, err
 	}
 	tmp, err := os.MkdirTemp("", "aihead-git-*")
@@ -182,6 +201,19 @@ func slugify(s string) string {
 	return s
 }
 
+// folderName is the directory name a skill at relPath falls back to; the
+// repository's name for a skill at the repo root, never ".".
+func folderName(relPath, repoURL string) string {
+	if relPath != "." && relPath != "" {
+		return path.Base(relPath)
+	}
+	base := path.Base(strings.TrimSuffix(strings.TrimRight(repoURL, "/"), ".git"))
+	if base == "." || base == "/" || base == "" {
+		return "skill"
+	}
+	return base
+}
+
 // skillIdentity derives name and description from a skill directory's SKILL.md.
 // The frontmatter name wins when it is a valid slug; a missing or invalid name
 // falls back to the slugified folder name. Unreadable frontmatter is an error.
@@ -193,10 +225,7 @@ func skillIdentity(relPath string, skillMD []byte, repoURL string) (name, desc s
 	if _, _, serr := splitFrontmatter(skillMD); serr != nil {
 		return "", "", serr
 	}
-	folder := path.Base(relPath)
-	if relPath == "." {
-		folder = path.Base(strings.TrimSuffix(strings.TrimRight(repoURL, "/"), ".git"))
-	}
+	folder := folderName(relPath, repoURL)
 	name = slugify(folder)
 	if !ValidName(name) {
 		return "", "", fmt.Errorf("%v and folder name %q is not a valid skill name", perr, folder)
@@ -240,7 +269,7 @@ func scanDir(root, repoURL string) ([]Found, error) {
 		rel = filepath.ToSlash(rel)
 		name, desc, ierr := skillIdentity(rel, md, repoURL)
 		if ierr != nil {
-			name = path.Base(rel)
+			name = folderName(rel, repoURL)
 		}
 		out = append(out, Found{Path: rel, Name: name, Description: desc})
 		return filepath.SkipDir // nested skills inside a skill belong to it

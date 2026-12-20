@@ -115,6 +115,10 @@ func (h *handlers) report(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, "invalid report")
 		return
 	}
+	if bad := unknownHarness(rep); bad != "" {
+		httpx.Error(w, 400, fmt.Sprintf("unknown harness %q", bad))
+		return
+	}
 	raw, _ := json.Marshal(rep)
 	hs := make([]string, 0, len(rep.Harnesses))
 	for _, x := range rep.Harnesses {
@@ -144,6 +148,23 @@ func (h *handlers) report(w http.ResponseWriter, r *http.Request) {
 		h.d.Activity.Add(ctx, activity.KindSync, dev.Name, msg, map[string]any{"deviceId": dev.ID})
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// unknownHarness returns the first harness ID in rep that is not one of
+// protocol.AllHarnesses, or "".
+func unknownHarness(rep protocol.SyncReport) string {
+	known := func(h protocol.Harness) bool { return slices.Contains(protocol.AllHarnesses, h) }
+	for _, h := range rep.Harnesses {
+		if !known(h) {
+			return string(h)
+		}
+	}
+	for _, res := range rep.Results {
+		if !known(res.Harness) {
+			return string(res.Harness)
+		}
+	}
+	return ""
 }
 
 // summarize returns an activity message, or "" for an all-unchanged report.
@@ -309,7 +330,7 @@ func (h *handlers) createLocalMCP(r *http.Request, e protocol.MCPEntry) (created
 	_, err = h.d.DB.SQL.ExecContext(ctx, `INSERT INTO mcp_servers(id,name,mode,transport,command,args,env_enc,url,headers_enc,created_at,updated_at)
 VALUES(?,?,'local',?,?,?,?,?,?,?,?)`, store.NewID(), e.Name, e.Type, e.Command, string(args), envEnc, e.URL, hdrEnc, now, now)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if store.IsUnique(err) {
 			return false, "exists", nil
 		}
 		return false, "", err

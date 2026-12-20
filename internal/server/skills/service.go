@@ -7,7 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sort"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
@@ -167,7 +167,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams, files map[string]F
 VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?,?)`,
 		id, p.Name, "", p.SourceType, p.GitURL, p.GitRef, p.GitSub, p.GitAuthEnc, now, now)
 	if err != nil {
-		if strings.Contains(err.Error(), "UNIQUE") {
+		if store.IsUnique(err) {
 			return nil, ErrExists
 		}
 		return nil, err
@@ -209,10 +209,30 @@ func fileInfos(files map[string]File) []FileInfo {
 	return out
 }
 
+// skillLocks serializes read-modify-write cycles per skill. It is global
+// because every consumer may construct its own Service.
+var skillLocks sync.Map // skill id -> *sync.Mutex
+
+// lockSkill blocks until the skill's lock is free and returns its unlock.
+func lockSkill(id string) (unlock func()) {
+	m, _ := skillLocks.LoadOrStore(id, new(sync.Mutex))
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 // SaveVersion packs files, stores the blob and version row, makes it the
 // current version and notifies devices that have the skill assigned. changed
-// is false when the content equals the current version.
+// is false when the content equals the current version. Concurrent saves of
+// one skill run one after the other, so only one of two identical saves
+// reports a change.
 func (s *Service) SaveVersion(ctx context.Context, skillID string, files map[string]File) (hash string, changed bool, err error) {
+	defer lockSkill(skillID)()
+	return s.saveVersion(ctx, skillID, files)
+}
+
+// saveVersion is SaveVersion for callers that already hold the skill's lock.
+func (s *Service) saveVersion(ctx context.Context, skillID string, files map[string]File) (hash string, changed bool, err error) {
 	var cur sql.NullString
 	err = s.d.DB.SQL.QueryRowContext(ctx, `SELECT current_hash FROM skills WHERE id=?`, skillID).Scan(&cur)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -244,7 +264,9 @@ func (s *Service) SaveVersion(ctx context.Context, skillID string, files map[str
 		return "", false, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO skill_versions(skill_id,hash,size,files,created_at) VALUES(?,?,?,?,?)`,
+	// Going back to an older content hash makes it the newest version again.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO skill_versions(skill_id,hash,size,files,created_at) VALUES(?,?,?,?,?)
+ON CONFLICT(skill_id,hash) DO UPDATE SET created_at=excluded.created_at`,
 		skillID, hash, len(data), string(infos), now); err != nil {
 		return "", false, err
 	}
