@@ -1086,3 +1086,42 @@ func TestSyncTightensSecretConfigModes(t *testing.T) {
 		}
 	}
 }
+
+// staleProbeClient serves the state from the hub but, right after its first
+// State call, lets the hub move on: the interleaving where another run
+// applies a newer state between our pre-lock fetch and our lock, without us
+// ever having to wait.
+type staleProbeClient struct {
+	Client
+	after func()
+	calls int
+}
+
+func (c *staleProbeClient) State(ctx context.Context) (protocol.DesiredState, error) {
+	st, err := c.Client.State(ctx)
+	if c.calls++; c.calls == 1 {
+		c.after()
+	}
+	return st, err
+}
+
+func TestAppliesStateFetchedUnderLockNotPreLockProbe(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	h.setState(map[protocol.Harness]protocol.HarnessState{
+		protocol.Codex: {MCP: []protocol.MCPEntry{{Name: "old", Type: "http", URL: "https://old.example/mcp"}}},
+	})
+	c := &staleProbeClient{Client: h.client(), after: func() {
+		h.setState(map[protocol.Harness]protocol.HarnessState{
+			protocol.Codex: {MCP: []protocol.MCPEntry{{Name: "new", Type: "http", URL: "https://new.example/mcp"}}},
+		})
+	}}
+	rep, err := Run(context.Background(), c, te.adapters, te.opts())
+	must(t, err)
+	if r := result(t, rep, protocol.Codex, "mcp", "new"); r.Action != "installed" {
+		t.Errorf("new: %+v", r)
+	}
+	cfg := readFile(t, filepath.Join(te.home, ".codex", "config.toml"))
+	if !strings.Contains(cfg, "new.example") || strings.Contains(cfg, "old.example") {
+		t.Errorf("stale state applied:\n%s", cfg)
+	}
+}

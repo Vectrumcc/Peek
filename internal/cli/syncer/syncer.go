@@ -80,27 +80,24 @@ const (
 // nothing is written or reported.
 func Run(ctx context.Context, c Client, adapters []harness.Adapter, opts Options) (protocol.SyncReport, error) {
 	opts.defaults()
-	// Fetch first: an unreachable hub must not leave a lock file (or any
-	// other trace) behind. The state is a snapshot either way; a run that
-	// waits for the lock applies a state that may be a moment old, and the
-	// next sync catches up.
-	state, err := c.State(ctx)
-	if err != nil {
-		return protocol.SyncReport{}, fmt.Errorf("fetch desired state: %w", err)
-	}
+	// Probe the hub before locking: an unreachable hub must not leave a lock
+	// file (or any other trace) behind. That state is only a reachability
+	// gate; it can be stale by the time we hold the lock (another run may
+	// have applied a newer one meanwhile), so the state we apply is always
+	// fetched again under the lock.
 	if !opts.DryRun {
-		unlock, waited, err := acquire(ctx, opts.DataDir, opts.LockTimeout)
+		if _, err := c.State(ctx); err != nil {
+			return protocol.SyncReport{}, fmt.Errorf("fetch desired state: %w", err)
+		}
+		unlock, err := lock(ctx, opts.DataDir, opts.LockTimeout)
 		if err != nil {
 			return protocol.SyncReport{}, err
 		}
 		defer unlock()
-		if waited {
-			// Another run applied a newer state while we queued; ours may
-			// be stale and must not roll it back.
-			if state, err = c.State(ctx); err != nil {
-				return protocol.SyncReport{}, fmt.Errorf("fetch desired state: %w", err)
-			}
-		}
+	}
+	state, err := c.State(ctx)
+	if err != nil {
+		return protocol.SyncReport{}, fmt.Errorf("fetch desired state: %w", err)
 	}
 	m, err := manifest.Load(opts.DataDir)
 	if err != nil {
