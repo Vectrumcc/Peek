@@ -1,0 +1,7 @@
+{$AIHEAD_DOMAIN} {
+	tls {$AIHEAD_TLS:internal}
+	reverse_proxy aihead:8080 {
+		# keep SSE and streaming responses unbuffered
+		flush_interval -1
+	}
+}

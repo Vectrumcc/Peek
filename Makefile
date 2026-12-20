@@ -1,7 +1,7 @@
-VERSION ?= dev
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/johannSo/ai-head/internal/version.Version=$(VERSION)
 
-.PHONY: test web build dev
+.PHONY: test web build dev docker
 
 test:
 	go test ./...
@@ -19,3 +19,6 @@ build:
 
 dev:
 	go run ./cmd/aihead-server
+
+docker:
+	docker compose build --build-arg VERSION=$(VERSION)

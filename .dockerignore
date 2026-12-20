@@ -1,0 +1,10 @@
+.git
+.superpowers
+node_modules
+web/node_modules
+web/dist
+dist
+*.db
+*.db-wal
+*.db-shm
+.env
