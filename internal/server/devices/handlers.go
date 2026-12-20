@@ -5,13 +5,18 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/johannSo/ai-head/internal/protocol"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/ai-head/internal/server/ratelimit"
 )
+
+// codeRequestsPerMin caps POST /api/device/code per client IP.
+const codeRequestsPerMin = 10
 
 type ctxKey struct{}
 
@@ -35,7 +40,7 @@ func fail(w http.ResponseWriter, err error) {
 		httpx.Error(w, 404, "not found")
 	case errors.Is(err, ErrNotPending):
 		httpx.Error(w, 409, "code is not pending (already decided or expired)")
-	case errors.Is(err, ErrBadProfile):
+	case errors.Is(err, ErrBadProfile), errors.Is(err, ErrNameRequired):
 		httpx.Error(w, 400, err.Error())
 	default:
 		httpx.Error(w, 500, "internal error")
@@ -45,7 +50,13 @@ func fail(w http.ResponseWriter, err error) {
 // MountPublic registers POST /api/device/code and /api/device/token (no auth).
 func MountPublic(r chi.Router, d *deps.Deps) {
 	svc := NewServiceFor(d)
+	codeLimit := ratelimit.New(codeRequestsPerMin, time.Minute) // every request counts
 	r.Post("/api/device/code", func(w http.ResponseWriter, req *http.Request) {
+		if !codeLimit.Reserve(deps.ClientIP(req, d.Cfg.TrustedProxies)) {
+			w.Header().Set("Retry-After", "60")
+			httpx.Error(w, 429, "too many requests")
+			return
+		}
 		var info CodeInfo
 		if err := httpx.Decode(req, &info); err != nil && !errors.Is(err, io.EOF) {
 			httpx.Error(w, 400, "invalid request body")
@@ -60,8 +71,8 @@ func MountPublic(r chi.Router, d *deps.Deps) {
 		httpx.JSON(w, 200, protocol.DeviceCodeResponse{
 			DeviceCode:              deviceCode,
 			UserCode:                userCode,
-			VerificationURI:         base + "/device",
-			VerificationURIComplete: base + "/device?code=" + userCode,
+			VerificationURI:         base + "/activate",
+			VerificationURIComplete: base + "/activate?code=" + userCode,
 			Interval:                PollInterval,
 			ExpiresIn:               int(CodeTTL.Seconds()),
 		})
@@ -148,10 +159,6 @@ func MountSession(r chi.Router, d *deps.Deps) {
 		}
 		dev, err := svc.Update(req.Context(), chi.URLParam(req, "id"), p)
 		if err != nil {
-			if err.Error() == "name required" {
-				httpx.Error(w, 400, err.Error())
-				return
-			}
 			fail(w, err)
 			return
 		}

@@ -1,7 +1,11 @@
 package activity
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/johannSo/ai-head/internal/server/store"
@@ -47,5 +51,24 @@ func TestListPagesThroughSameMillisecond(t *testing.T) {
 	}
 	if c := ParseCursor("x:y"); c.TS != 0 {
 		t.Fatalf("garbage cursor = %+v", c)
+	}
+}
+
+func TestAddLogsDBErrors(t *testing.T) {
+	db, err := store.Open(t.TempDir() + "/a.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SQL.Close() // every insert now fails
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	New(db).Add(context.Background(), KindAuth, "owner", "secret-message", map[string]any{"token": "s3cret"})
+	out := buf.String()
+	if !strings.Contains(out, "activity: add") {
+		t.Fatalf("db error not logged: %q", out)
+	}
+	if strings.Contains(out, "s3cret") || strings.Contains(out, "secret-message") {
+		t.Fatalf("entry content leaked into the log: %q", out)
 	}
 }

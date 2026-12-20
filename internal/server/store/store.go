@@ -30,7 +30,7 @@ func Open(path string) (*DB, error) {
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "synchronous(NORMAL)")
-	sqlDB, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	sqlDB, err := sql.Open("sqlite", "file:"+escapeDSNPath(path)+"?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -45,6 +45,10 @@ func Open(path string) (*DB, error) {
 	}
 	return db, nil
 }
+
+// escapeDSNPath percent-escapes the characters that would otherwise end or
+// corrupt the path part of a SQLite file: URI.
+var escapeDSNPath = strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23", " ", "%20").Replace
 
 func (d *DB) migrate() error {
 	if _, err := d.SQL.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {

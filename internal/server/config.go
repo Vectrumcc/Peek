@@ -36,5 +36,6 @@ func ConfigFromEnv() Config {
 		PublicURL:      os.Getenv("AIHEAD_PUBLIC_URL"),
 		SecretKeyHex:   os.Getenv("AIHEAD_SECRET_KEY"),
 		BinDir:         getenv("AIHEAD_BIN_DIR", "/app/bin"),
+		Logf:           log.Printf,
 	}
 }

@@ -32,6 +32,9 @@ type Config struct {
 	CLIProxyURL string
 	// CLIProxyDir (AIHEAD_CLIPROXY_DIR) holds the sidecar's config.yaml and auths/.
 	CLIProxyDir string
+	// Logf receives operator-facing startup messages such as the first-run
+	// setup code. nil discards them (tests); ConfigFromEnv sets log.Printf.
+	Logf func(format string, args ...any)
 }
 
 // ParseTrustedProxies reads a comma-separated list of CIDRs and/or IPs.

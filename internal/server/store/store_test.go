@@ -1,6 +1,7 @@
 package store
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -116,4 +117,28 @@ func TestMigration006DropsV1AITables(t *testing.T) {
 	if _, err := db.SQL.Exec(`SELECT 1 FROM ai_prices LIMIT 1`); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestOpenPathWithSpecialChars(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my data?x=1#frag %41")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "aihead.db")
+	db, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SQL.Close()
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("db not created at the literal path: %v", err)
+	}
+	if ents, _ := os.ReadDir(filepath.Dir(dir)); len(ents) != 1 {
+		t.Fatalf("stray files next to data dir: %v", ents)
+	}
+	db, err = Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SQL.Close()
 }

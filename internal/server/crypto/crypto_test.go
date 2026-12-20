@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -95,5 +96,42 @@ func TestTokenPrefixAndHash(t *testing.T) {
 	h := HashToken(tok)
 	if len(h) != 64 || h != HashToken(tok) || h == HashToken(tok+"x") {
 		t.Fatal("bad hash")
+	}
+}
+
+func TestSecretKeyConcurrentCreate(t *testing.T) {
+	dir := t.TempDir()
+	const n = 20
+	keys := make([][]byte, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			keys[i], errs[i] = LoadOrCreateKey(dir, "")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatalf("start %d: %v", i, errs[i])
+		}
+		if !bytes.Equal(keys[i], keys[0]) {
+			t.Fatalf("start %d got a different key", i)
+		}
+	}
+	onDisk, err := LoadOrCreateKey(dir, "")
+	if err != nil || !bytes.Equal(onDisk, keys[0]) {
+		t.Fatalf("key on disk differs: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "secret.key")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("secret.key: %v %v", fi, err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Fatalf("leftover files in data dir: %v", ents)
 	}
 }

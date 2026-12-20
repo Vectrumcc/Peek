@@ -17,6 +17,7 @@ import (
 	"github.com/johannSo/ai-head/internal/protocol"
 	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/assign"
+	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/devices"
 	"github.com/johannSo/ai-head/internal/server/httpx"
@@ -166,9 +167,14 @@ func summarize(rep protocol.SyncReport) string {
 	return "Sync: " + strings.Join(parts, ", ")
 }
 
-func (h *handlers) deviceExists(r *http.Request, id string) bool {
+// tokenStillValid reports whether the device still exists and still uses the
+// bearer token the stream was opened with: revoking, deleting or re-linking
+// (which rotates the token) all end open streams.
+func (h *handlers) tokenStillValid(r *http.Request, id string) bool {
+	tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	var n int
-	err := h.d.DB.SQL.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM devices WHERE id=? AND revoked=0`, id).Scan(&n)
+	err := h.d.DB.SQL.QueryRowContext(r.Context(),
+		`SELECT COUNT(*) FROM devices WHERE id=? AND revoked=0 AND token_hash=?`, id, crypto.HashToken(tok)).Scan(&n)
 	return err == nil && n > 0
 }
 
@@ -202,11 +208,11 @@ func (h *handlers) events(w http.ResponseWriter, r *http.Request) {
 		case <-h.d.Events.Done(): // server shutdown
 			return
 		case <-ch:
-			if !h.deviceExists(r, dev.ID) || !send("state-changed") {
+			if !h.tokenStillValid(r, dev.ID) || !send("state-changed") {
 				return
 			}
 		case <-t.C:
-			if !h.deviceExists(r, dev.ID) || !send("ping") {
+			if !h.tokenStillValid(r, dev.ID) || !send("ping") {
 				return
 			}
 		}

@@ -4,6 +4,7 @@ package activity
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,7 +43,8 @@ type Log struct{ db *store.DB }
 
 func New(db *store.DB) *Log { return &Log{db: db} }
 
-// Add appends an entry; failures are swallowed (logging must not break callers).
+// Add appends an entry; a failure is logged (never returned: logging must not
+// break callers) and carries no entry content, so no secrets reach the log.
 func (l *Log) Add(ctx context.Context, kind, subject, message string, meta any) {
 	mj := []byte("{}")
 	if meta != nil {
@@ -50,9 +52,11 @@ func (l *Log) Add(ctx context.Context, kind, subject, message string, meta any) 
 			mj = b
 		}
 	}
-	l.db.SQL.ExecContext(context.WithoutCancel(ctx),
+	if _, err := l.db.SQL.ExecContext(context.WithoutCancel(ctx),
 		`INSERT INTO activity(id, ts, kind, subject, message, meta) VALUES(?,?,?,?,?,?)`,
-		store.NewID(), time.Now().UnixMilli(), kind, subject, message, string(mj))
+		store.NewID(), time.Now().UnixMilli(), kind, subject, message, string(mj)); err != nil {
+		log.Printf("activity: add %q entry: %v", kind, err)
+	}
 }
 
 // Cursor is a paging position: entries strictly older than (TS, ID) in the

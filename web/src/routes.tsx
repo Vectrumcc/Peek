@@ -33,7 +33,7 @@ export const router = createBrowserRouter([
         element: <RequireAuth />,
         children: [
           { path: '/activate', element: <ActivatePage /> },
-          // The server's device-code response points at /device; keep it working.
+          // Older hubs pointed the device-code response at /device; keep it working.
           { path: '/device', element: <DeviceRedirect /> },
         ],
       },

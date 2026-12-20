@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
@@ -28,13 +29,19 @@ import (
 
 type Server struct {
 	*deps.Deps
+	Auth    *auth.Service
 	MCP     *mcpgw.Manager // upstream MCP connections, shared by UI routes and gateway
 	Gateway *mcpgw.Gateway // /mcp endpoint
 	handler http.Handler
+
+	closeOnce sync.Once
 }
 
 // New opens the store, loads the secret key and builds the router.
 func New(cfg Config) (*Server, error) {
+	if cfg.PublicURL != "" && !settings.ValidPublicURL(cfg.PublicURL) {
+		return nil, fmt.Errorf("AIHEAD_PUBLIC_URL %q: must be an absolute http(s) URL without a path or query", cfg.PublicURL)
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -54,7 +61,8 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("migrate git credentials: %w", err)
 	}
 	setupSidecar(d)
-	if code, err := auth.ServiceFor(d).InitSetupCode(context.Background()); err != nil {
+	authSvc := auth.NewService(db)
+	if code, err := authSvc.InitSetupCode(context.Background()); err != nil {
 		db.SQL.Close()
 		return nil, fmt.Errorf("setup code: %w", err)
 	} else if code != "" {
@@ -66,17 +74,19 @@ func New(cfg Config) (*Server, error) {
 			}
 			where = "http://" + where
 		}
-		log.Printf("first-run setup code: %s (enter it at %s/setup)", code, strings.TrimRight(where, "/"))
+		if cfg.Logf != nil {
+			cfg.Logf("first-run setup code: %s (enter it at %s/setup)", code, strings.TrimRight(where, "/"))
+		}
 	}
 	m := mcpgw.NewManager(d)
 	gw := mcpgw.NewGateway(d, m)
-	return &Server{Deps: d, MCP: m, Gateway: gw, handler: buildRouter(d, m, gw)}, nil
+	return &Server{Deps: d, Auth: authSvc, MCP: m, Gateway: gw, handler: buildRouter(d, authSvc, m, gw)}, nil
 }
 
 func (s *Server) Handler() http.Handler { return s.handler }
 
 // SetupCode is the first-run setup code ("" once the owner exists).
-func (s *Server) SetupCode() string { return auth.ServiceFor(s.Deps).SetupCode() }
+func (s *Server) SetupCode() string { return s.Auth.SetupCode() }
 
 // setupSidecar prepares the CLIProxyAPI sidecar when AIHEAD_CLIPROXY_URL is
 // set: stored secrets, config.yaml (first start only) and the management
@@ -107,12 +117,20 @@ func setupSidecar(d *deps.Deps) {
 	d.AI = cliproxy.New(d.Cfg.CLIProxyURL, mgmt, nil)
 }
 
+// Close stops the MCP manager and closes the database New opened; only the
+// first call does anything, so Run/Serve and callers can all defer it.
+func (s *Server) Close() {
+	s.closeOnce.Do(func() {
+		s.MCP.Close() // before the DB closes
+		s.DB.SQL.Close()
+	})
+}
+
 // Run listens on Cfg.Addr and serves until ctx is cancelled; see Serve.
 func (s *Server) Run(ctx context.Context) error {
 	ln, err := net.Listen("tcp", s.Cfg.Addr)
 	if err != nil {
-		s.MCP.Close()
-		s.DB.SQL.Close()
+		s.Close()
 		return err
 	}
 	return s.Serve(ctx, ln)
@@ -127,8 +145,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	srv.RegisterOnShutdown(s.Events.Close)  // end device event streams
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
-	defer s.DB.SQL.Close()
-	defer s.MCP.Close() // before the DB closes
+	defer s.Close()
 	pctx, stopPrune := context.WithCancel(ctx)
 	pruned := make(chan struct{})
 	go func() { defer close(pruned); s.Activity.RunPruner(pctx) }()

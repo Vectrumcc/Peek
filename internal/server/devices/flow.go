@@ -29,9 +29,10 @@ const (
 )
 
 var (
-	ErrNotFound   = errors.New("not found")
-	ErrNotPending = errors.New("code is not pending")
-	ErrBadProfile = errors.New("profile does not exist")
+	ErrNotFound     = errors.New("not found")
+	ErrNotPending   = errors.New("code is not pending")
+	ErrBadProfile   = errors.New("profile does not exist")
+	ErrNameRequired = errors.New("name required")
 )
 
 // Device is the JSON shape of GET /api/devices[/{id}].
@@ -155,7 +156,16 @@ func (s *Service) CreateCode(ctx context.Context, info CodeInfo) (deviceCode, us
 	return "", "", err
 }
 
-func normalizeCode(c string) string { return strings.ToUpper(strings.TrimSpace(c)) }
+// normalizeCode maps what a user typed (any case, hyphen optional, stray
+// spaces) to the stored XXXX-XXXX form. Input of any other length is returned
+// upper-cased and matches nothing.
+func normalizeCode(c string) string {
+	c = strings.ToUpper(strings.NewReplacer("-", "", " ", "", "\t", "").Replace(c))
+	if len(c) == 8 {
+		return c[:4] + "-" + c[4:]
+	}
+	return c
+}
 
 // GetPending returns the approval-screen info for a user code.
 func (s *Service) GetPending(ctx context.Context, userCode string) (*Pending, error) {
@@ -196,7 +206,9 @@ func (s *Service) decide(ctx context.Context, userCode, status, name, profileID 
 	var prof any
 	if profileID != "" {
 		var n int
-		s.db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM profiles WHERE id=?`, profileID).Scan(&n)
+		if err := s.db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM profiles WHERE id=?`, profileID).Scan(&n); err != nil {
+			return nil, err
+		}
 		if n == 0 {
 			return nil, ErrBadProfile
 		}

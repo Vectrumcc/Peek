@@ -4,8 +4,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -21,12 +23,15 @@ func setupBody(ts *httptest.Server) string {
 	return creds2(c.(string))
 }
 
-func newSrv(t *testing.T) *httptest.Server {
+func loopback() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")} }
+
+func newSrv(t *testing.T) *httptest.Server { return newSrvWith(t, server.Config{}) }
+
+func newSrvWith(t *testing.T, cfg server.Config) *httptest.Server {
 	t.Helper()
-	s, err := server.New(server.Config{
-		DataDir: t.TempDir(),
-		DistFS:  fstest.MapFS{"index.html": {Data: []byte("<html>SPA</html>")}},
-	})
+	cfg.DataDir = t.TempDir()
+	cfg.DistFS = fstest.MapFS{"index.html": {Data: []byte("<html>SPA</html>")}}
+	s, err := server.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,11 +127,54 @@ func TestLoginLogoutMe(t *testing.T) {
 }
 
 func TestSecureCookieBehindProxy(t *testing.T) {
-	ts := newSrv(t)
+	// The test client connects from 127.0.0.1, which is a trusted proxy here.
+	ts := newSrvWith(t, server.Config{TrustedProxies: loopback()})
 	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
 	resp, _ := do(t, "POST", ts.URL+"/api/auth/login", creds, map[string]string{"X-Forwarded-Proto": "https"})
 	if c := sessionCookie(resp); c == nil || !c.Secure {
 		t.Fatalf("cookie not secure: %+v", c)
+	}
+}
+
+func TestSecureCookieIgnoresXFPFromUntrustedPeer(t *testing.T) {
+	ts := newSrv(t) // no trusted proxies
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
+	resp, _ := do(t, "POST", ts.URL+"/api/auth/login", creds, map[string]string{"X-Forwarded-Proto": "https"})
+	if c := sessionCookie(resp); c == nil || c.Secure {
+		t.Fatalf("cookie secure on spoofed header: %+v", c)
+	}
+}
+
+func TestLoginTrimsUsername(t *testing.T) {
+	ts := newSrv(t)
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
+	r, b := do(t, "POST", ts.URL+"/api/auth/login", `{"username":"  owner ","password":"supersecret"}`, nil)
+	if r.StatusCode != 200 || !strings.Contains(b, `"owner"`) {
+		t.Fatalf("login = %d %s", r.StatusCode, b)
+	}
+}
+
+func TestLoginConcurrentBadBurst(t *testing.T) {
+	ts := newSrv(t)
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
+	var wg sync.WaitGroup
+	var n401, n429 atomic.Int32
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, _ := do(t, "POST", ts.URL+"/api/auth/login", `{"username":"owner","password":"wrongwrong"}`, nil)
+			switch r.StatusCode {
+			case 401:
+				n401.Add(1)
+			case 429:
+				n429.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n401.Load() != 10 || n429.Load() != 10 {
+		t.Fatalf("401s=%d 429s=%d, want exactly 10 of each", n401.Load(), n429.Load())
 	}
 }
 

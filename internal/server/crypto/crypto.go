@@ -27,14 +27,8 @@ func LoadOrCreateKey(dataDir, envHex string) ([]byte, error) {
 		return k, nil
 	}
 	path := filepath.Join(dataDir, "secret.key")
-	if b, err := os.ReadFile(path); err == nil {
-		k, err := hex.DecodeString(strings.TrimSpace(string(b)))
-		if err != nil || len(k) != 32 {
-			return nil, fmt.Errorf("%s: invalid key file", path)
-		}
-		return k, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+	if k, err := readKeyFile(path); err == nil || !errors.Is(err, os.ErrNotExist) {
+		return k, err
 	}
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {
@@ -43,8 +37,42 @@ func LoadOrCreateKey(dataDir, envHex string) ([]byte, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, []byte(hex.EncodeToString(k)+"\n"), 0o600); err != nil {
+	// Write a private temp file, then hard-link it into place: link fails if
+	// secret.key already exists, so concurrent starts end up with one key and
+	// no reader ever sees a partially written file.
+	tmp, err := os.CreateTemp(dataDir, ".secret.key.*")
+	if err != nil {
 		return nil, err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if _, err := tmp.WriteString(hex.EncodeToString(k) + "\n"); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Link(tmp.Name(), path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return readKeyFile(path) // another start won the race
+		}
+		return nil, err
+	}
+	return k, nil
+}
+
+func readKeyFile(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	k, err := hex.DecodeString(strings.TrimSpace(string(b)))
+	if err != nil || len(k) != 32 {
+		return nil, fmt.Errorf("%s: invalid key file", path)
 	}
 	return k, nil
 }

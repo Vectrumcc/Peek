@@ -19,8 +19,7 @@ func UserFrom(ctx context.Context) *User {
 }
 
 // RequireSession rejects requests without a valid aihead_session cookie (401).
-func RequireSession(d *deps.Deps) func(http.Handler) http.Handler {
-	svc := serviceFor(d)
+func RequireSession(svc *Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c, err := r.Cookie(CookieName)

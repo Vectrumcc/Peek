@@ -105,28 +105,31 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (*Device, erro
 	if err != nil {
 		return nil, err
 	}
+	// Validate everything before writing anything.
+	var name string
 	if p.Name != nil {
-		name := strings.TrimSpace(*p.Name)
-		if name == "" {
-			return nil, errors.New("name required")
-		}
-		if name != cur.Name {
-			if _, err := s.db.SQL.ExecContext(ctx, `UPDATE devices SET name=? WHERE id=?`, name, id); err != nil {
-				return nil, err
-			}
-			s.activity.Add(ctx, activity.KindDevice, name, "Device renamed from "+cur.Name, map[string]any{"deviceId": id})
+		if name = strings.TrimSpace(*p.Name); name == "" {
+			return nil, ErrNameRequired
 		}
 	}
-	if p.ProfileID != nil {
-		var prof any
-		if *p.ProfileID != "" {
-			var n int
-			s.db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM profiles WHERE id=?`, *p.ProfileID).Scan(&n)
-			if n == 0 {
-				return nil, ErrBadProfile
-			}
-			prof = *p.ProfileID
+	var prof any
+	if p.ProfileID != nil && *p.ProfileID != "" {
+		var n int
+		if err := s.db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM profiles WHERE id=?`, *p.ProfileID).Scan(&n); err != nil {
+			return nil, err
 		}
+		if n == 0 {
+			return nil, ErrBadProfile
+		}
+		prof = *p.ProfileID
+	}
+	if p.Name != nil && name != cur.Name {
+		if _, err := s.db.SQL.ExecContext(ctx, `UPDATE devices SET name=? WHERE id=?`, name, id); err != nil {
+			return nil, err
+		}
+		s.activity.Add(ctx, activity.KindDevice, name, "Device renamed from "+cur.Name, map[string]any{"deviceId": id})
+	}
+	if p.ProfileID != nil {
 		if _, err := s.db.SQL.ExecContext(ctx, `UPDATE devices SET profile_id=? WHERE id=?`, prof, id); err != nil {
 			return nil, err
 		}

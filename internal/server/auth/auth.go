@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
-	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/devices"
 	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/ai-head/internal/server/ratelimit"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
 
@@ -47,8 +47,8 @@ type User struct {
 
 type Service struct {
 	db *store.DB
-	rl *limiter // failed logins
-	sl *limiter // failed setup codes
+	rl *ratelimit.Limiter // failed logins
+	sl *ratelimit.Limiter // failed setup codes
 
 	codeMu    sync.Mutex
 	setupCode string // XXXX-XXXX; empty once setup is done or not generated
@@ -56,8 +56,8 @@ type Service struct {
 
 func NewService(db *store.DB) *Service {
 	return &Service{db: db,
-		rl: &limiter{fails: map[string][]time.Time{}, max: maxLoginFails},
-		sl: &limiter{fails: map[string][]time.Time{}, max: maxSetupFails}}
+		rl: ratelimit.New(maxLoginFails, loginFailWindow),
+		sl: ratelimit.New(maxSetupFails, loginFailWindow)}
 }
 
 // InitSetupCode generates the first-run setup code if no owner exists yet and
@@ -137,6 +137,7 @@ func (s *Service) Setup(ctx context.Context, user, pass string) error {
 
 // Login verifies credentials and returns a new session token (valid 30 days).
 func (s *Service) Login(ctx context.Context, user, pass string) (string, error) {
+	user = strings.TrimSpace(user)
 	var id, hash string
 	err := s.db.SQL.QueryRowContext(ctx, `SELECT id, password_hash FROM users WHERE username=?`, user).Scan(&id, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -206,93 +207,16 @@ func (s *Service) ChangePassword(ctx context.Context, userID, keepToken, current
 	return err
 }
 
-// limiter counts failures per IP in a sliding one-minute window.
-type limiter struct {
-	mu    sync.Mutex
-	fails map[string][]time.Time
-	max   int
-}
+// ClientIP is the request's client address; see deps.ClientIP.
+func ClientIP(r *http.Request, trusted []netip.Prefix) string { return deps.ClientIP(r, trusted) }
 
-func (l *limiter) prune(ip string, now time.Time) []time.Time {
-	var keep []time.Time
-	for _, t := range l.fails[ip] {
-		if now.Sub(t) < loginFailWindow {
-			keep = append(keep, t)
-		}
-	}
-	if len(keep) == 0 {
-		delete(l.fails, ip)
-	} else {
-		l.fails[ip] = keep
-	}
-	return keep
-}
+// isSecure trusts X-Forwarded-Proto only from a trusted proxy.
+func isSecure(r *http.Request, trusted []netip.Prefix) bool { return deps.RequestIsHTTPS(r, trusted) }
 
-func (l *limiter) blocked(ip string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.prune(ip, time.Now())) >= l.max
-}
-
-func (l *limiter) fail(ip string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	l.prune(ip, now)
-	l.fails[ip] = append(l.fails[ip], now)
-}
-
-// ClientIP is the connection's remote address, unless that address is a
-// trusted proxy: then X-Forwarded-For is walked from the right and the first
-// hop that is not itself a trusted proxy is the client. X-Forwarded-For is
-// client-controlled, so it is never believed from anyone else.
-func ClientIP(r *http.Request, trusted []netip.Prefix) string {
-	h, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		h = r.RemoteAddr
-	}
-	if !isTrusted(h, trusted) {
-		return h
-	}
-	var hops []string
-	for _, v := range r.Header.Values("X-Forwarded-For") {
-		hops = append(hops, strings.Split(v, ",")...)
-	}
-	for i := len(hops) - 1; i >= 0; i-- {
-		hop := strings.TrimSpace(hops[i])
-		a, err := netip.ParseAddr(hop)
-		if err != nil {
-			return h // malformed chain: fall back to the proxy itself
-		}
-		if !isTrusted(hop, trusted) {
-			return a.Unmap().String()
-		}
-	}
-	return h
-}
-
-func isTrusted(ip string, trusted []netip.Prefix) bool {
-	a, err := netip.ParseAddr(ip)
-	if err != nil {
-		return false
-	}
-	a = a.Unmap()
-	for _, p := range trusted {
-		if p.Contains(a) {
-			return true
-		}
-	}
-	return false
-}
-
-func isSecure(r *http.Request) bool {
-	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https"
-}
-
-func setCookie(w http.ResponseWriter, r *http.Request, tok string, maxAge int) {
+func setCookie(w http.ResponseWriter, r *http.Request, trusted []netip.Prefix, tok string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name: CookieName, Value: tok, Path: "/", MaxAge: maxAge,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: isSecure(r),
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: isSecure(r, trusted),
 	})
 }
 
@@ -302,8 +226,7 @@ type credentials struct {
 }
 
 // MountPublic registers /api/setup/status, /api/setup and /api/auth/login.
-func MountPublic(r chi.Router, d *deps.Deps) {
-	svc := serviceFor(d)
+func MountPublic(r chi.Router, d *deps.Deps, svc *Service) {
 	r.Get("/api/setup/status", func(w http.ResponseWriter, req *http.Request) {
 		need, err := svc.NeedsSetup(req.Context())
 		if err != nil {
@@ -314,11 +237,19 @@ func MountPublic(r chi.Router, d *deps.Deps) {
 	})
 	r.Post("/api/setup", func(w http.ResponseWriter, req *http.Request) {
 		ip := ClientIP(req, d.Cfg.TrustedProxies)
-		if svc.sl.blocked(ip) {
+		// Reserve the slot up front (check-and-record is one step, so a burst
+		// cannot slip past the limit); only a wrong code keeps it.
+		if !svc.sl.Reserve(ip) {
 			w.Header().Set("Retry-After", "60")
 			httpx.Error(w, 429, ErrRateLimited.Error())
 			return
 		}
+		badCode := false
+		defer func() {
+			if !badCode {
+				svc.sl.Release(ip)
+			}
+		}()
 		var b struct {
 			credentials
 			SetupCode string `json:"setupCode"`
@@ -333,7 +264,7 @@ func MountPublic(r chi.Router, d *deps.Deps) {
 			return
 		}
 		if !svc.checkSetupCode(b.SetupCode) {
-			svc.sl.fail(ip)
+			badCode = true
 			httpx.Error(w, 403, ErrBadSetupCode.Error())
 			return
 		}
@@ -349,21 +280,27 @@ func MountPublic(r chi.Router, d *deps.Deps) {
 			}
 			return
 		}
-		tok, err := svc.Login(req.Context(), strings.TrimSpace(c.Username), c.Password)
+		tok, err := svc.Login(req.Context(), c.Username, c.Password)
 		if err != nil {
 			httpx.Error(w, 500, "internal error")
 			return
 		}
-		setCookie(w, req, tok, int(SessionTTL.Seconds()))
+		setCookie(w, req, d.Cfg.TrustedProxies, tok, int(SessionTTL.Seconds()))
 		httpx.JSON(w, 201, map[string]string{"username": strings.TrimSpace(c.Username)})
 	})
 	r.Post("/api/auth/login", func(w http.ResponseWriter, req *http.Request) {
 		ip := ClientIP(req, d.Cfg.TrustedProxies)
-		if svc.rl.blocked(ip) {
+		if !svc.rl.Reserve(ip) { // check-and-record in one step; released unless the login fails
 			w.Header().Set("Retry-After", "60")
 			httpx.Error(w, 429, ErrRateLimited.Error())
 			return
 		}
+		badLogin := false
+		defer func() {
+			if !badLogin {
+				svc.rl.Release(ip)
+			}
+		}()
 		var c credentials
 		if err := httpx.Decode(req, &c); err != nil {
 			httpx.Error(w, 400, "invalid request body")
@@ -371,7 +308,7 @@ func MountPublic(r chi.Router, d *deps.Deps) {
 		}
 		tok, err := svc.Login(req.Context(), c.Username, c.Password)
 		if errors.Is(err, ErrBadCredentials) {
-			svc.rl.fail(ip)
+			badLogin = true
 			httpx.Error(w, 401, err.Error())
 			return
 		}
@@ -379,19 +316,18 @@ func MountPublic(r chi.Router, d *deps.Deps) {
 			httpx.Error(w, 500, "internal error")
 			return
 		}
-		setCookie(w, req, tok, int(SessionTTL.Seconds()))
-		httpx.JSON(w, 200, map[string]string{"username": c.Username})
+		setCookie(w, req, d.Cfg.TrustedProxies, tok, int(SessionTTL.Seconds()))
+		httpx.JSON(w, 200, map[string]string{"username": strings.TrimSpace(c.Username)})
 	})
 }
 
 // MountSession registers /api/auth/{logout,me,password}; mount behind RequireSession + CSRF.
-func MountSession(r chi.Router, d *deps.Deps) {
-	svc := serviceFor(d)
+func MountSession(r chi.Router, d *deps.Deps, svc *Service) {
 	r.Post("/api/auth/logout", func(w http.ResponseWriter, req *http.Request) {
 		if c, err := req.Cookie(CookieName); err == nil {
 			svc.Logout(req.Context(), c.Value)
 		}
-		setCookie(w, req, "", -1)
+		setCookie(w, req, d.Cfg.TrustedProxies, "", -1)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	r.Get("/api/auth/me", func(w http.ResponseWriter, req *http.Request) {
@@ -419,24 +355,4 @@ func MountSession(r chi.Router, d *deps.Deps) {
 			w.WriteHeader(http.StatusNoContent)
 		}
 	})
-}
-
-// One Service (and thus one rate limiter) per Deps.
-var (
-	svcMu sync.Mutex
-	svcs  = map[*deps.Deps]*Service{}
-)
-
-// ServiceFor returns the shared auth Service of d.
-func ServiceFor(d *deps.Deps) *Service { return serviceFor(d) }
-
-func serviceFor(d *deps.Deps) *Service {
-	svcMu.Lock()
-	defer svcMu.Unlock()
-	if s, ok := svcs[d]; ok {
-		return s
-	}
-	s := NewService(d.DB)
-	svcs[d] = s
-	return s
 }

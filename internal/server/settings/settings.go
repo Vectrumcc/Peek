@@ -31,6 +31,9 @@ type Store struct {
 	db    *store.DB
 	mu    sync.RWMutex
 	cache map[string]string
+	// afterRead, if set, runs between a cache-miss DB read and the cache fill
+	// (tests use it to force a concurrent Set into that window).
+	afterRead func()
 }
 
 func New(db *store.DB) *Store { return &Store{db: db, cache: map[string]string{}} }
@@ -53,6 +56,9 @@ func (s *Store) Get(key string) string {
 	err := s.db.SQL.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "" // transient error: do not cache
+	}
+	if s.afterRead != nil {
+		s.afterRead()
 	}
 	s.cache[key] = v
 	return v
@@ -103,7 +109,9 @@ type putBody struct {
 	GitPollMinutes *int    `json:"gitPollMinutes"`
 }
 
-func validPublicURL(v string) bool {
+// ValidPublicURL reports whether v is empty or an absolute http(s) URL with
+// no path (other than "/"), query, fragment or userinfo.
+func ValidPublicURL(v string) bool {
 	if v == "" {
 		return true
 	}
@@ -135,7 +143,7 @@ func Mount(r chi.Router, s *Store, publicURL func(*http.Request) string, onPubli
 			httpx.Error(w, 400, "invalid request body")
 			return
 		}
-		if b.PublicURL != nil && !validPublicURL(strings.TrimSpace(*b.PublicURL)) {
+		if b.PublicURL != nil && !ValidPublicURL(strings.TrimSpace(*b.PublicURL)) {
 			httpx.Error(w, 400, "publicUrl must be empty or an http(s) URL without a path")
 			return
 		}

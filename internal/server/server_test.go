@@ -3,6 +3,7 @@ package server_test
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -78,4 +79,53 @@ func TestSidecarSetupFailureIsReported(t *testing.T) {
 	if !st.Configured || st.Healthy || !strings.HasPrefix(st.Error, "sidecar setup failed") {
 		t.Fatalf("%+v", st)
 	}
+}
+
+func TestInvalidPublicURLFailsStartupNamingVariable(t *testing.T) {
+	for _, u := range []string{"hub.example.com", "ftp://hub", "http://hub/app", "http://hub?x=1", "http://hub#f", "/relative"} {
+		_, err := server.New(server.Config{DataDir: t.TempDir(), PublicURL: u})
+		if err == nil || !strings.Contains(err.Error(), "AIHEAD_PUBLIC_URL") {
+			t.Errorf("PublicURL %q: err = %v, want one naming AIHEAD_PUBLIC_URL", u, err)
+		}
+	}
+	for _, u := range []string{"", "https://hub.example.com", "http://hub:8080/"} {
+		s, err := server.New(server.Config{DataDir: t.TempDir(), PublicURL: u})
+		if err != nil {
+			t.Errorf("PublicURL %q rejected: %v", u, err)
+			continue
+		}
+		s.Close()
+	}
+}
+
+func TestSetupCodeLoggedOnlyWhenLoggerSet(t *testing.T) {
+	var lines []string
+	logf := func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
+	s, err := server.New(server.Config{DataDir: t.TempDir(), Logf: logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if len(lines) != 1 || !strings.Contains(lines[0], s.SetupCode()) {
+		t.Fatalf("log lines = %q, want exactly one with the setup code", lines)
+	}
+	quiet, err := server.New(server.Config{DataDir: t.TempDir()}) // nil Logf: silent
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet.Close()
+}
+
+func TestRunClosesDBOnceAndCloseIsIdempotent(t *testing.T) {
+	s, err := server.New(server.Config{DataDir: t.TempDir(), Addr: "256.0.0.1:0"}) // cannot listen
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Run(context.Background()); err == nil {
+		t.Fatal("Run on a bad address returned nil")
+	}
+	if err := s.DB.SQL.Ping(); err == nil {
+		t.Fatal("DB still open after a failed Run")
+	}
+	s.Close() // second close is a no-op, must not panic
 }

@@ -24,22 +24,22 @@ import (
 // Layout: feature packages import only internal/server/deps (never package
 // server) and expose Mount(r chi.Router, d *deps.Deps). server imports them
 // and decides which router group each is mounted on.
-func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Handler {
+func buildRouter(d *deps.Deps, authSvc *auth.Service, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Handler {
 	r := chi.NewRouter()
 
 	r.Group(func(pub chi.Router) {
 		pub.Get("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 			httpx.JSON(w, 200, map[string]string{"version": version.Version})
 		})
-		auth.MountPublic(pub, d)
+		auth.MountPublic(pub, d, authSvc)
 		devices.MountPublic(pub, d)              // /api/device/code, /api/device/token
 		install.Mount(pub, d)                    // /install.sh, /dl/*
 		mcpgw.MountOAuthCallback(pub, d, mcpMgr) // /api/mcp/oauth/callback (the provider redirects the browser here)
 	})
 
 	r.Group(func(s chi.Router) {
-		s.Use(auth.RequireSession(d), auth.CSRF)
-		auth.MountSession(s, d)
+		s.Use(auth.RequireSession(authSvc), auth.CSRF)
+		auth.MountSession(s, d, authSvc)
 		devices.MountSession(s, d)
 		activity.MountSession(s, d.Activity)
 		assign.Mount(s, d) // profiles, matrices, assignments
