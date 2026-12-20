@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/tailscale/hujson"
+
+	"github.com/johannSo/ai-head/internal/protocol"
 )
 
 // readConfig reads a config file. A missing file is not an error: exists is
@@ -31,14 +33,19 @@ func readConfig(path string) (data []byte, mode os.FileMode, exists bool, err er
 
 // writeConfig atomically replaces path. An existing file keeps its mode and,
 // if path is a symlink (dotfile managers), the link target is written.
-// newMode applies only when the file does not exist yet.
-func writeConfig(path string, data []byte, newMode os.FileMode) error {
+// newMode applies only when the file does not exist yet. When secret is set
+// (the content holds a token or MCP env/headers), group/other permissions of
+// an existing file are dropped (0644 becomes 0600).
+func writeConfig(path string, data []byte, newMode os.FileMode, secret bool) error {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real
 	}
 	mode := newMode
 	if st, err := os.Stat(path); err == nil {
 		mode = st.Mode().Perm()
+		if secret {
+			mode &^= 0o077
+		}
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -66,6 +73,9 @@ func writeConfig(path string, data []byte, newMode os.FileMode) error {
 	}
 	return os.Rename(tmp.Name(), path)
 }
+
+// hasSecret reports whether an MCP entry carries values that may be secret.
+func hasSecret(e protocol.MCPEntry) bool { return len(e.Env) > 0 || len(e.Headers) > 0 }
 
 // jsonDoc edits a JSON/JSONC object document in place with RFC 6902 patches
 // (via hujson) so comments, key order and formatting outside the edited

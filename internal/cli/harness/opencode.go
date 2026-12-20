@@ -185,7 +185,11 @@ func (o *openCode) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]stri
 		written = append(written, e.Name)
 	}
 	if len(p.remove) > 0 || len(written) > 0 {
-		if err := writeConfig(path, ensureNewline(doc.bytes()), 0o600); err != nil {
+		secret := false
+		for _, e := range p.upsert {
+			secret = secret || hasSecret(e)
+		}
+		if err := writeConfig(path, ensureNewline(doc.bytes()), 0o600, secret); err != nil {
 			return nil, err
 		}
 	}
@@ -240,5 +244,5 @@ func (o *openCode) SetAIProxy(cfg *protocol.AIProxyConfig) error {
 	if !changed {
 		return nil
 	}
-	return writeConfig(path, ensureNewline(doc.bytes()), 0o600)
+	return writeConfig(path, ensureNewline(doc.bytes()), 0o600, cfg != nil)
 }

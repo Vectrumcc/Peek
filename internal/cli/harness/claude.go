@@ -194,7 +194,7 @@ func (c *claude) SetAIProxy(cfg *protocol.AIProxyConfig) error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	return writeConfig(path, ensureNewline(doc.bytes()), 0o600) // holds the aih_key_ token
+	return writeConfig(path, ensureNewline(doc.bytes()), 0o600, cfg != nil) // holds the aih_key_ token
 }
 
 func ensureNewline(b []byte) []byte {

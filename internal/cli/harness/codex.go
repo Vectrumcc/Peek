@@ -265,7 +265,20 @@ func (c *codex) write(f *codexFile) error {
 	if err := toml.Unmarshal([]byte(out), &check); err != nil {
 		return fmt.Errorf("%s: refusing to write, result would be invalid TOML: %w", c.configFile(), err)
 	}
-	return writeConfig(c.configFile(), []byte(out), 0o600)
+	return writeConfig(c.configFile(), []byte(out), 0o600, f.hasSecret())
+}
+
+// hasSecret: the managed block holds the proxy key or MCP env/headers.
+func (f *codexFile) hasSecret() bool {
+	if f.proxy != nil {
+		return true
+	}
+	for _, e := range f.mcp {
+		if hasSecret(e) {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *codexFile) render() string {

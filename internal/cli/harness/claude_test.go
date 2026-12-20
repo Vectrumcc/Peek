@@ -156,8 +156,8 @@ func testClaudeAIProxySetUnset(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "claude-code/settings_after_set.json", readFile(t, settings))
-	if m := fileMode(t, settings); m != 0o640 {
-		t.Fatalf("existing mode changed to %v", m)
+	if m := fileMode(t, settings); m != 0o600 {
+		t.Fatalf("mode = %v, want 0600: the file now holds the key", m)
 	}
 	if err := a.SetAIProxy(proxyCfg); err != nil {
 		t.Fatal(err)

@@ -285,7 +285,7 @@ func TestWriteFileKeepsModeAndFollowsSymlink(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeConfig(link, []byte(`{"a":1}`), 0o600); err != nil {
+	if err := writeConfig(link, []byte(`{"a":1}`), 0o600, false); err != nil {
 		t.Fatal(err)
 	}
 	fi, err := os.Lstat(link)
@@ -323,5 +323,50 @@ func TestConflictErrorMessage(t *testing.T) {
 	err := error(&ConflictError{Names: []string{"a", "b"}})
 	if !strings.Contains(err.Error(), "a, b") {
 		t.Fatal(err)
+	}
+}
+
+func TestSecretsTightenExistingConfigMode(t *testing.T) {
+	te := newTestEnv(t)
+	files := map[string]string{
+		"claude-code": filepath.Join(te.Home, ".claude", "settings.json"),
+		"codex":       filepath.Join(te.Home, ".codex", "config.toml"),
+		"opencode":    filepath.Join(te.Home, ".config", "opencode", "opencode.json"),
+	}
+	reset := func() {
+		for id, p := range files {
+			content := "{}\n"
+			if id == "codex" {
+				content = "model = \"x\"\n"
+			}
+			writeFile(t, p, []byte(content), 0o644)
+			must(t, os.Chmod(p, 0o644))
+		}
+	}
+	reset()
+	for _, a := range []Adapter{NewClaude(te.Env), NewCodex(te.Env), NewOpenCode(te.Env)} {
+		must(t, a.SetAIProxy(proxyCfg))
+		if m := fileMode(t, files[string(a.ID())]); m != 0o600 {
+			t.Errorf("%s: mode after AI proxy = %v, want 0600", a.ID(), m)
+		}
+	}
+
+	reset()
+	plain := protocol.MCPEntry{Name: "plain", Type: "http", URL: "https://x.example/mcp"}
+	secret := protocol.MCPEntry{Name: "sec", Type: "stdio", Command: "srv", Env: map[string]string{"TOKEN": "t"}}
+	for _, a := range []Adapter{NewCodex(te.Env), NewOpenCode(te.Env)} {
+		p := files[string(a.ID())]
+		if _, err := a.ApplyMCP([]protocol.MCPEntry{plain}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if m := fileMode(t, p); m != 0o644 {
+			t.Errorf("%s: mode without secrets = %v, want 0644", a.ID(), m)
+		}
+		if _, err := a.ApplyMCP([]protocol.MCPEntry{plain, secret}, []string{"plain"}); err != nil {
+			t.Fatal(err)
+		}
+		if m := fileMode(t, p); m != 0o600 {
+			t.Errorf("%s: mode with MCP env = %v, want 0600", a.ID(), m)
+		}
 	}
 }
