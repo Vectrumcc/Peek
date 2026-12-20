@@ -1,0 +1,148 @@
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { CheckCircle2Icon, XCircleIcon } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { useNavigate, useSearchParams } from 'react-router'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
+import { api } from '@/lib/api'
+import type { ApproveRequest, PendingDevice, Profile } from '@/lib/types'
+
+const NO_PROFILE = '__none__'
+
+function normalize(code: string) {
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(.{4})(.+)$/, '$1-$2')
+}
+
+function CodeEntry() {
+  const navigate = useNavigate()
+  const [code, setCode] = useState('')
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    if (code) navigate(`/activate?code=${encodeURIComponent(code)}`)
+  }
+  return (
+    <>
+      <h1 className="mb-1 text-xl font-semibold tracking-tight">Activate a device</h1>
+      <p className="mb-5 text-sm text-muted-foreground">Enter the code shown by <code className="font-mono text-foreground">aihead login</code> on the machine.</p>
+      <form onSubmit={submit} className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="code">Device code</Label>
+          <Input
+            id="code"
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="XXXX-XXXX"
+            maxLength={9}
+            className="font-mono text-base uppercase tracking-widest"
+            value={code}
+            onChange={(e) => setCode(normalize(e.target.value))}
+          />
+        </div>
+        <Button type="submit" className="w-full" disabled={code.length < 9}>Continue</Button>
+      </form>
+    </>
+  )
+}
+
+function Result({ ok, title, text }: { ok: boolean; title: string; text: string }) {
+  const Icon = ok ? CheckCircle2Icon : XCircleIcon
+  return (
+    <div className="rounded-lg border p-6 text-center">
+      <Icon className={ok ? 'mx-auto mb-3 size-6 text-success' : 'mx-auto mb-3 size-6 text-muted-foreground'} aria-hidden />
+      <p className="font-medium" role="status">{title}</p>
+      <p className="mt-1 text-sm text-muted-foreground">{text}</p>
+    </div>
+  )
+}
+
+function Decision({ code }: { code: string }) {
+  const pending = useQuery({ queryKey: ['pending-device', code], queryFn: () => api.get<PendingDevice>(`/api/device/pending/${encodeURIComponent(code)}`), retry: false })
+  const profiles = useQuery({ queryKey: ['profiles'], queryFn: () => api.get<Profile[]>('/api/profiles') })
+  const [name, setName] = useState<string | null>(null)
+  const [profile, setProfile] = useState(NO_PROFILE)
+  const [outcome, setOutcome] = useState<'approved' | 'denied' | null>(null)
+
+  const approve = useMutation({
+    mutationFn: (b: ApproveRequest) => api.post('/api/device/approve', b),
+    onSuccess: () => setOutcome('approved'),
+  })
+  const deny = useMutation({
+    mutationFn: () => api.post('/api/device/deny', { userCode: code }),
+    onSuccess: () => setOutcome('denied'),
+  })
+
+  if (outcome === 'approved') return <Result ok title="Device approved" text="The CLI will finish on its own. You can close this tab." />
+  if (outcome === 'denied') return <Result ok={false} title="Device denied" text="The CLI was told the request was rejected." />
+
+  if (pending.isPending) return <Skeleton className="h-64 w-full" />
+  if (pending.isError) {
+    return (
+      <>
+        <Result ok={false} title="Code not found" text="Check the code in your terminal. Codes expire after a few minutes; run aihead login again for a new one." />
+        <Button variant="outline" className="mt-4 w-full" onClick={() => window.location.assign('/activate')}>Enter a different code</Button>
+      </>
+    )
+  }
+  const p = pending.data
+  if (p.status !== 'pending') {
+    const text = p.status === 'expired' ? 'This code has expired. Run aihead login again.' : `This code was already ${p.status}.`
+    return <Result ok={false} title="Code is no longer pending" text={text} />
+  }
+
+  const deviceName = name ?? p.hostname
+  const error = (approve.error ?? deny.error)?.message
+  const busy = approve.isPending || deny.isPending
+
+  return (
+    <>
+      <h1 className="mb-1 text-xl font-semibold tracking-tight">Approve this device?</h1>
+      <p className="mb-5 text-sm text-muted-foreground">A machine is asking to join your hub with code <span className="font-mono text-foreground">{p.userCode}</span>.</p>
+      <dl className="mb-5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-md border bg-muted/50 p-3 text-sm">
+        <dt className="text-muted-foreground">Hostname</dt>
+        <dd className="font-mono">{p.hostname || 'unknown'}</dd>
+        <dt className="text-muted-foreground">System</dt>
+        <dd className="font-mono">{p.os}/{p.arch}</dd>
+        <dt className="text-muted-foreground">Harnesses</dt>
+        <dd className="font-mono">{p.harnesses.length ? p.harnesses.join(', ') : 'none detected'}</dd>
+      </dl>
+      <div className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="device-name">Device name</Label>
+          <Input id="device-name" value={deviceName} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="profile">Profile</Label>
+          <Select value={profile} onValueChange={setProfile}>
+            <SelectTrigger id="profile" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NO_PROFILE}>No profile</SelectItem>
+              {profiles.data?.map((pr) => <SelectItem key={pr.id} value={pr.id}>{pr.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">A profile is a reusable set of skills and MCP servers.</p>
+        </div>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <div className="flex gap-2">
+          <Button
+            className="flex-1"
+            disabled={busy || !deviceName.trim()}
+            onClick={() => approve.mutate({ userCode: p.userCode, name: deviceName.trim(), profileId: profile === NO_PROFILE ? '' : profile })}
+          >
+            Approve
+          </Button>
+          <Button variant="outline" disabled={busy} onClick={() => deny.mutate()}>Deny</Button>
+        </div>
+      </div>
+    </>
+  )
+}
+
+export default function ActivatePage() {
+  const [params] = useSearchParams()
+  const code = params.get('code')
+  return code ? <Decision key={code} code={normalize(code)} /> : <CodeEntry />
+}
