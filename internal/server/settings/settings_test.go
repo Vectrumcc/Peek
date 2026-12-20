@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/johannSo/ai-head/internal/server"
 )
@@ -54,7 +55,24 @@ func TestSettingsAPI(t *testing.T) {
 			t.Fatalf("%s -> %d", bad, code)
 		}
 	}
+	ch, unsub := s.Events.Subscribe("dev1")
+	defer unsub()
+	notified := func() bool {
+		select {
+		case <-ch:
+			return true
+		case <-time.After(200 * time.Millisecond):
+			return false
+		}
+	}
 	code, m := do("PUT", "/api/settings", `{"publicUrl":"https://hub.example.com/","gitPollMinutes":15}`)
+	if !notified() {
+		t.Fatal("public URL change did not notify devices")
+	}
+	if do("PUT", "/api/settings", `{"publicUrl":"https://hub.example.com","gitPollMinutes":20}`); notified() {
+		t.Fatal("unchanged public URL notified devices")
+	}
+	do("PUT", "/api/settings", `{"gitPollMinutes":15}`)
 	if code != 200 || m["publicUrl"] != "https://hub.example.com" || m["gitPollMinutes"] != float64(15) ||
 		m["effectivePublicUrl"] != "https://hub.example.com" {
 		t.Fatalf("%d %v", code, m)

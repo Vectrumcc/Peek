@@ -47,7 +47,7 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Ha
 		mcpgw.MountClients(s, d, gw)
 		aiproxy.Mount(s, d) // providers, models, keys, usage
 		dashboard.Mount(s, d)
-		settings.Mount(s, d.Settings, d.PublicURL)
+		settings.Mount(s, d.Settings, d.PublicURL, d.Events.NotifyAll)
 	})
 
 	// Device-bearer (agent) group: bearer aih_dev_ token, no cookie/CSRF.

@@ -234,11 +234,28 @@ func (c *Client) getBytes(ctx context.Context, target string, auth bool) ([]byte
 }
 
 // DownloadSkill fetches a skill tarball from an absolute URL.
+//
+// Only the path and query of skillURL are used: they are joined onto the
+// configured server, because the hub's public URL may name another host than
+// the one this device logged in with (and the device token is only ever sent
+// to the configured server).
 func (c *Client) DownloadSkill(ctx context.Context, skillURL string) ([]byte, error) {
-	if c.initErr != nil {
-		return nil, c.initErr
+	u, err := url.Parse(skillURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid skill URL: %w", err)
 	}
-	return c.getBytes(ctx, skillURL, true)
+	p := u.EscapedPath()
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if u.RawQuery != "" {
+		p += "?" + u.RawQuery
+	}
+	target, err := c.resolve(p)
+	if err != nil {
+		return nil, err
+	}
+	return c.getBytes(ctx, target, true)
 }
 
 // DownloadBinary fetches the CLI binary for a Linux arch (amd64|arm64).

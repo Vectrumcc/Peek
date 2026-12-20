@@ -35,7 +35,9 @@ type Store struct {
 
 func New(db *store.DB) *Store { return &Store{db: db, cache: map[string]string{}} }
 
-// Get returns the value for key ("" when unset).
+// Get returns the value for key ("" when unset). A cache miss holds the
+// write lock across the DB read and the cache fill, so a concurrent Set can
+// never leave a stale value cached.
 func (s *Store) Get(key string) string {
 	s.mu.RLock()
 	v, ok := s.cache[key]
@@ -43,23 +45,26 @@ func (s *Store) Get(key string) string {
 	if ok {
 		return v
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.cache[key]; ok {
+		return v
+	}
 	err := s.db.SQL.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "" // transient error: do not cache
 	}
-	s.mu.Lock()
 	s.cache[key] = v
-	s.mu.Unlock()
 	return v
 }
 
 // Set upserts key=value and invalidates the cache.
 func (s *Store) Set(key, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, err := s.db.SQL.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
-	s.mu.Lock()
 	delete(s.cache, key)
-	s.mu.Unlock()
 	return err
 }
 
@@ -110,8 +115,10 @@ func validPublicURL(v string) bool {
 }
 
 // Mount registers GET/PUT /api/settings (session group). publicURL resolves
-// the effective URL for the current request.
-func Mount(r chi.Router, s *Store, publicURL func(*http.Request) string) {
+// the effective URL for the current request; onPublicURLChange (may be nil)
+// runs after a PUT changed the stored public URL, since it is part of every
+// device's desired state.
+func Mount(r chi.Router, s *Store, publicURL func(*http.Request) string, onPublicURLChange func()) {
 	current := func(req *http.Request) response {
 		return response{
 			PublicURL:          s.Get(KeyPublicURL),
@@ -138,9 +145,13 @@ func Mount(r chi.Router, s *Store, publicURL func(*http.Request) string) {
 		}
 		if b.PublicURL != nil {
 			v := strings.TrimRight(strings.TrimSpace(*b.PublicURL), "/")
+			changed := v != s.Get(KeyPublicURL)
 			if err := s.Set(KeyPublicURL, v); err != nil {
 				httpx.Error(w, 500, "internal error")
 				return
+			}
+			if changed && onPublicURLChange != nil {
+				onPublicURLChange()
 			}
 		}
 		if b.GitPollMinutes != nil {

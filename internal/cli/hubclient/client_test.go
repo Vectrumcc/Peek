@@ -46,20 +46,27 @@ func TestStateSendsBearerAndUserAgent(t *testing.T) {
 	}
 }
 
-func TestDownloadSkillDoesNotLeakTokenCrossOrigin(t *testing.T) {
+func TestDownloadSkillUsesConfiguredServer(t *testing.T) {
+	// The hub's public URL names another host: only its path and query are
+	// used, joined onto the server this device logged in with.
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
-			http.Error(w, "leak", 400)
+		http.Error(w, "wrong host", 400)
+	}))
+	defer other.Close()
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer t" || r.URL.Path != "/api/agent/skills/x/abc.tar.gz" || r.URL.RawQuery != "v=1" {
+			http.Error(w, "bad "+r.URL.String(), 400)
 			return
 		}
 		fmt.Fprint(w, "data")
 	}))
-	defer other.Close()
-	hub := httptest.NewServer(http.NotFoundHandler())
 	defer hub.Close()
-	b, err := New(config.Config{Server: hub.URL, Token: "t"}).DownloadSkill(context.Background(), other.URL+"/x.tar.gz")
-	if err != nil || string(b) != "data" {
-		t.Fatalf("b=%q err=%v", b, err)
+	c := New(config.Config{Server: hub.URL, Token: "t"})
+	for _, u := range []string{other.URL + "/api/agent/skills/x/abc.tar.gz?v=1", "/api/agent/skills/x/abc.tar.gz?v=1"} {
+		b, err := c.DownloadSkill(context.Background(), u)
+		if err != nil || string(b) != "data" {
+			t.Fatalf("%s: b=%q err=%v", u, b, err)
+		}
 	}
 }
 
