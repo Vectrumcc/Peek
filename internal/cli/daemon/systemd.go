@@ -26,11 +26,38 @@ type Systemd struct {
 	Run      func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// Logf reports non-fatal problems; nil discards them.
 	Logf func(format string, args ...any)
+	// Getenv reads the installing shell's environment, which is captured into
+	// the unit; nil captures nothing.
+	Getenv func(string) string
+}
+
+// CapturedEnv lists the variables copied from the installing shell into the
+// unit. A systemd user manager has neither the login PATH (~/.local/bin,
+// nvm, …) nor the harness location overrides.
+var CapturedEnv = []string{"PATH", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"}
+
+// EnvVar is one Environment= assignment of the unit.
+type EnvVar struct{ Name, Value string }
+
+// captureEnv reads CapturedEnv via getenv, skipping unset or unrepresentable values.
+func captureEnv(getenv func(string) string) []EnvVar {
+	if getenv == nil {
+		return nil
+	}
+	var out []EnvVar
+	for _, k := range CapturedEnv {
+		v := getenv(k)
+		if v == "" || strings.ContainsAny(v, "\n\r\x00") {
+			continue
+		}
+		out = append(out, EnvVar{k, v})
+	}
+	return out
 }
 
 // NewSystemd returns a Systemd for the real machine.
 func NewSystemd() *Systemd {
-	s := &Systemd{LookPath: exec.LookPath, Run: runCmd, Logf: func(f string, a ...any) {
+	s := &Systemd{LookPath: exec.LookPath, Run: runCmd, Getenv: os.Getenv, Logf: func(f string, a ...any) {
 		fmt.Fprintf(os.Stderr, f+"\n", a...)
 	}}
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
@@ -54,22 +81,36 @@ func runCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
 // UnitPath is where the unit file lives.
 func (s *Systemd) UnitPath() string { return filepath.Join(s.UnitDir, UnitName) }
 
-// UnitFile renders the unit for the binary at binPath.
-func UnitFile(binPath string) string {
+// UnitFile renders the unit for the binary at binPath with the given
+// environment.
+func UnitFile(binPath string, env []EnvVar) string {
+	var envLines strings.Builder
+	for _, e := range env {
+		envLines.WriteString("Environment=" + quoteEnv(e.Name+"="+e.Value) + "\n")
+	}
 	return fmt.Sprintf(`[Unit]
 Description=ai-head sync daemon
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=%s daemon
+%sExecStart=%s daemon
 Restart=always
 RestartSec=5
 RestartPreventExitStatus=3
 
 [Install]
 WantedBy=default.target
-`, quoteExec(binPath))
+`, envLines.String(), quoteExec(binPath))
+}
+
+// quoteEnv renders one Environment= assignment as a double-quoted word:
+// specifiers (%) are doubled and backslashes/quotes are C-escaped.
+func quoteEnv(kv string) string {
+	kv = strings.ReplaceAll(kv, "%", "%%")
+	kv = strings.ReplaceAll(kv, `\`, `\\`)
+	kv = strings.ReplaceAll(kv, `"`, `\"`)
+	return `"` + kv + `"`
 }
 
 // quoteExec quotes a path for ExecStart= when it needs it.
@@ -97,7 +138,7 @@ func (s *Systemd) Install(ctx context.Context, binPath string) error {
 	if err := os.MkdirAll(s.UnitDir, 0o755); err != nil {
 		return err
 	}
-	if err := writeAtomic(s.UnitPath(), []byte(UnitFile(binPath))); err != nil {
+	if err := writeAtomic(s.UnitPath(), []byte(UnitFile(binPath, captureEnv(s.Getenv)))); err != nil {
 		return err
 	}
 	if _, err := s.LookPath("systemctl"); err != nil {

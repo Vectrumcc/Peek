@@ -219,7 +219,7 @@ func fakeSystemd(t *testing.T, haveCtl bool) (*Systemd, *[]call) {
 }
 
 func TestUnitFileContent(t *testing.T) {
-	u := UnitFile("/home/me/.local/bin/aihead")
+	u := UnitFile("/home/me/.local/bin/aihead", nil)
 	for _, want := range []string{
 		"ExecStart=/home/me/.local/bin/aihead daemon\n", "Restart=always\n", "RestartSec=5\n",
 		"RestartPreventExitStatus=3\n", "WantedBy=default.target\n",
@@ -228,8 +228,59 @@ func TestUnitFileContent(t *testing.T) {
 			t.Errorf("unit lacks %q:\n%s", want, u)
 		}
 	}
-	if q := UnitFile("/opt/my dir/aihead"); !strings.Contains(q, `ExecStart="/opt/my dir/aihead" daemon`) {
+	if strings.Contains(u, "Environment=") {
+		t.Errorf("unexpected env:\n%s", u)
+	}
+	if q := UnitFile("/opt/my dir/aihead", nil); !strings.Contains(q, `ExecStart="/opt/my dir/aihead" daemon`) {
 		t.Errorf("path with space not quoted:\n%s", q)
+	}
+}
+
+func TestUnitFileEnvironment(t *testing.T) {
+	u := UnitFile("/bin/aihead", []EnvVar{{"PATH", "/home/me/.local/bin:/usr/bin"}, {"CODEX_HOME", `/w ei"rd\100%`}})
+	for _, want := range []string{
+		"Environment=\"PATH=/home/me/.local/bin:/usr/bin\"\n",
+		`Environment="CODEX_HOME=/w ei\"rd\\100%%"` + "\n",
+	} {
+		if !strings.Contains(u, want) {
+			t.Errorf("unit lacks %q:\n%s", want, u)
+		}
+	}
+	if strings.Index(u, "Environment=") > strings.Index(u, "ExecStart=") || !strings.Contains(u, "[Service]\nEnvironment=") {
+		t.Errorf("env not in [Service]:\n%s", u)
+	}
+}
+
+func TestInstallCapturesEnvironment(t *testing.T) {
+	s, _ := fakeSystemd(t, true)
+	env := map[string]string{
+		"PATH": "/home/me/.local/bin:/usr/bin", "CLAUDE_CONFIG_DIR": "/home/me/.cc",
+		"XDG_DATA_HOME": "/home/me/data", "HOME": "/home/me", "AWS_SECRET": "x", "XDG_CONFIG_HOME": "bad\nvalue",
+	}
+	s.Getenv = func(k string) string { return env[k] }
+	if err := s.Install(context.Background(), "/bin/aihead"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(s.UnitPath())
+	u := string(b)
+	for _, want := range []string{`Environment="PATH=/home/me/.local/bin:/usr/bin"`, `Environment="CLAUDE_CONFIG_DIR=/home/me/.cc"`, `Environment="XDG_DATA_HOME=/home/me/data"`} {
+		if !strings.Contains(u, want) {
+			t.Errorf("unit lacks %q:\n%s", want, u)
+		}
+	}
+	for _, bad := range []string{"CODEX_HOME", "AWS_SECRET", "HOME=/home/me\"", "XDG_CONFIG_HOME"} {
+		if strings.Contains(u, bad) {
+			t.Errorf("unit has %q:\n%s", bad, u)
+		}
+	}
+	// Re-login rewrites the unit with the new environment.
+	env["PATH"] = "/new/bin"
+	if err := s.Install(context.Background(), "/bin/aihead"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(s.UnitPath())
+	if !strings.Contains(string(b), `Environment="PATH=/new/bin"`) || strings.Contains(string(b), ".local/bin") {
+		t.Fatalf("unit not rewritten:\n%s", b)
 	}
 }
 
