@@ -15,10 +15,10 @@ const TABS: { key: SnippetKey; label: string; hint: string }[] = [
 /** Copy-paste configs for a client. Without `token` the snippets carry the <TOKEN> placeholder. */
 export function SnippetTabs({ clientId, token }: { clientId: string; token?: string }) {
   const q = useQuery({
-    queryKey: ['client', clientId, 'snippets', token ?? null],
-    queryFn: () => api.get<ClientSnippets>(`/api/clients/${clientId}/snippets${token ? `?token=${encodeURIComponent(token)}` : ''}`),
+    // Always fetch the placeholder version; the token is substituted here and never sent in a URL or cached.
+    queryKey: ['client', clientId, 'snippets'],
+    queryFn: () => api.get<ClientSnippets>(`/api/clients/${clientId}/snippets`),
     staleTime: Infinity,
-    gcTime: token ? 0 : 5 * 60_000, // never keep a real token in the cache
   })
   if (q.isPending) return <Skeleton className="h-32 w-full" />
   if (q.isError) return <p className="text-sm text-destructive">Couldn't load snippets: {q.error.message}</p>
@@ -32,7 +32,7 @@ export function SnippetTabs({ clientId, token }: { clientId: string; token?: str
       {TABS.map((t) => (
         <TabsContent key={t.key} value={t.key} className="space-y-2">
           <p className="text-xs text-muted-foreground">{t.hint}</p>
-          <CodeBlock code={q.data.snippets[t.key]} />
+          <CodeBlock code={token ? q.data.snippets[t.key].replaceAll('<TOKEN>', token) : q.data.snippets[t.key]} />
         </TabsContent>
       ))}
     </Tabs>

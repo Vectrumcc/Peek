@@ -48,6 +48,7 @@ function Detail({ client, servers }: { client: Client; servers: McpServer[] }) {
   const del = useMutation({
     mutationFn: () => api.del(`/api/clients/${client.id}`),
     onSuccess: () => {
+      qc.removeQueries({ queryKey: ['client', client.id] })
       qc.invalidateQueries({ queryKey: ['clients'] })
       toast.success(`Deleted ${client.name}`)
       navigate('/clients')

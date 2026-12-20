@@ -40,7 +40,8 @@ export function KeyValueEditor({
         <div key={i} className="flex items-center gap-2">
           <Input
             value={r.key}
-            onChange={(e) => set(i, { key: e.target.value })}
+            // Renaming a masked row would send the mask under a new key, which has no stored secret: require re-entry.
+            onChange={(e) => set(i, r.value === MASK ? { key: e.target.value, value: '' } : { key: e.target.value })}
             placeholder={keyPlaceholder}
             aria-label={`${keyLabel} name ${i + 1}`}
             className="w-2/5 font-mono text-[13px]"

@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRoundIcon, PlusIcon } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -17,8 +17,7 @@ import type { Client, ClientCreated, McpServer } from '@/lib/types'
 import { AccessPicker, accessToBody, type Access } from './access-picker'
 import { TokenPanel } from './token-panel'
 
-function CreateDialog({ trigger }: { trigger: ReactNode }) {
-  const [open, setOpen] = useState(false)
+function CreateDialog({ open, setOpen }: { open: boolean; setOpen: (o: boolean) => void }) {
   const [name, setName] = useState('')
   const [access, setAccess] = useState<Access>({})
   const qc = useQueryClient()
@@ -43,8 +42,13 @@ function CreateDialog({ trigger }: { trigger: ReactNode }) {
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto sm:max-w-xl"
+        showCloseButton={!created}
+        // The token is shown once: only the explicit Done button may dismiss it.
+        onEscapeKeyDown={(e) => created && e.preventDefault()}
+        onInteractOutside={(e) => created && e.preventDefault()}
+      >
         {created ? (
           <>
             <DialogHeader>
@@ -85,9 +89,12 @@ function CreateDialog({ trigger }: { trigger: ReactNode }) {
 
 export default function ClientsListPage() {
   const clients = useQuery({ queryKey: ['clients'], queryFn: () => api.get<Client[]>('/api/clients') })
-  const add = <CreateDialog trigger={<Button size="sm"><PlusIcon /> Create client</Button>} />
+  const [creating, setCreating] = useState(false)
+  const add = <Button size="sm" onClick={() => setCreating(true)}><PlusIcon /> Create client</Button>
   return (
     <>
+      {/* One dialog instance outside the list/empty conditional so the one-time token survives the list refetch. */}
+      <CreateDialog open={creating} setOpen={setCreating} />
       <PageHeader title="Clients" description="Tokens for tools that use your MCP servers through the gateway." actions={clients.data?.length ? add : undefined} />
       {clients.isPending ? (
         <Skeleton className="h-40 w-full" />
