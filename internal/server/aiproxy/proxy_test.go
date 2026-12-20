@@ -233,3 +233,58 @@ func TestProxyUpdatesLastUsed(t *testing.T) {
 		t.Fatal("last_used_at not set")
 	}
 }
+
+func TestProxyAllowList(t *testing.T) {
+	e := newEnv(t)
+	var mu sync.Mutex
+	var seen []string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.RequestURI())
+		mu.Unlock()
+		io.WriteString(w, `{"ok":true}`)
+	}))
+	defer up.Close()
+	e.useSidecar(up.URL)
+
+	for _, p := range []string{
+		"/v1/tunnel", "/v1/tunnel/x", "/v1/", "/v1/unknown", "/v1/models/", "/v1beta/", "/v1beta/other",
+		"/v1/../v0/management/config", "/v1/./models", "/v1//models", "/v1/models/..",
+		"/v1/%2e%2e/v0/management/config", "/v1/%2E%2E/v0/management/config", "/v1/models%2f..%2f..%2fv0",
+		"/v1beta/models/%2e%2e/x", "/v1/images/%2e%2e/tunnel", "/v1/images/",
+	} {
+		for _, hdr := range []map[string]string{e.bearer(), nil} { // before key validation
+			resp := e.do("GET", p, "", hdr)
+			body := readBody(t, resp)
+			if resp.StatusCode != 404 || !strings.Contains(body, `"error"`) {
+				t.Fatalf("%s: %d %s", p, resp.StatusCode, body)
+			}
+		}
+	}
+	// Anthropic-shaped for the messages family.
+	resp := e.do("POST", "/v1/messages/../tunnel", `{}`, e.bearer())
+	if body := readBody(t, resp); resp.StatusCode != 404 || !strings.Contains(body, `"type":"error"`) {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	mu.Lock()
+	if len(seen) != 0 {
+		t.Fatalf("sidecar saw %v", seen)
+	}
+	seen = nil
+	mu.Unlock()
+
+	for _, p := range []string{
+		"/v1/models", "/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/messages/count_tokens",
+		"/v1/responses", "/v1/responses/compact", "/v1/images/generations", "/v1beta/models", "/v1beta/models/gemini-x:generateContent?alt=sse",
+	} {
+		resp := e.do("POST", p, `{}`, e.bearer())
+		if body := readBody(t, resp); resp.StatusCode != 200 || body != `{"ok":true}` {
+			t.Fatalf("%s: %d %s", p, resp.StatusCode, body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 10 {
+		t.Fatalf("sidecar saw %v", seen)
+	}
+}

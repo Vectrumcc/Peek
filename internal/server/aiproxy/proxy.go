@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -84,7 +85,50 @@ func (a *api) authenticate(r *http.Request) error {
 	return nil
 }
 
+// allowedExact are the sidecar's client routes the hub exposes (reference
+// §2.7). /v1/tunnel and everything else the sidecar might serve stay private.
+var allowedExact = map[string]bool{
+	"/v1/models":                true,
+	"/v1/chat/completions":      true,
+	"/v1/completions":           true,
+	"/v1/messages":              true,
+	"/v1/messages/count_tokens": true,
+	"/v1/responses":             true, // POST and the WebSocket GET
+	"/v1/responses/compact":     true,
+	"/v1beta/models":            true,
+}
+
+// allowedPrefix are route families with a variable tail.
+var allowedPrefix = []string{"/v1/images/", "/v1beta/models/"}
+
+// routeAllowed reports whether the request path is a vetted client route. Paths
+// that are not in canonical form (dot segments, doubled slashes, encoded
+// dots/slashes/backslashes, trailing slash) are never allowed.
+func routeAllowed(u *url.URL) bool {
+	raw := u.EscapedPath()
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(raw, "\\") {
+		return false
+	}
+	if path.Clean(u.Path) != u.Path {
+		return false
+	}
+	if allowedExact[u.Path] {
+		return true
+	}
+	for _, p := range allowedPrefix {
+		if strings.HasPrefix(u.Path, p) && len(u.Path) > len(p) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *api) proxy(w http.ResponseWriter, r *http.Request) {
+	if !routeAllowed(r.URL) {
+		writeErr(w, r, http.StatusNotFound, "invalid_request_error", "not found")
+		return
+	}
 	if err := a.authenticate(r); err != nil {
 		if errors.Is(err, ErrBadKey) {
 			writeErr(w, r, http.StatusUnauthorized, "invalid_request_error", "invalid api key")
