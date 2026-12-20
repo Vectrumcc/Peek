@@ -28,8 +28,10 @@ export default defineConfig({
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
   build: { outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 1000 },
   server: {
+    // Keys starting with ^ are regular expressions: /mcp must not match the
+    // SPA's /mcp-servers route.
     proxy: Object.fromEntries(
-      ['/api', '/mcp', '/v1', '/dl', '/install.sh'].map((p) => [p, { target: hub, changeOrigin: false }]),
+      ['^/api/', '^/mcp(/|$)', '^/v1/', '^/dl/', '^/install\\.sh'].map((p) => [p, { target: hub, changeOrigin: false }]),
     ),
   },
 })
