@@ -32,7 +32,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /usr/local/bin/
-RUN useradd --uid 10001 --create-home --home-dir /home/aihead --shell /usr/sbin/nologin aihead \
+RUN useradd --uid 10001 --no-create-home --home-dir /data/home --shell /usr/sbin/nologin aihead \
     && mkdir -p /data/home && chown -R aihead:aihead /data
 COPY --from=go /out/aihead-server /app/aihead-server
 COPY --from=go /out/bin /app/bin

@@ -61,6 +61,9 @@ cp .env.example .env
 docker compose --profile tls up -d
 ```
 
+The plain HTTP port stays published next to Caddy. To keep it off the network set `AIHEAD_PORT=127.0.0.1:8080` in `.env`
+(the value is an `ip:port` prefix of the port mapping).
+
 `AIHEAD_TLS=internal` (default) uses Caddy's own local CA; set `AIHEAD_TLS` to an e-mail address for Let's Encrypt
 (needs a public DNS name and ports 80/443 reachable). `deploy/Caddyfile` disables response buffering so SSE and streamed AI responses work.
 
@@ -118,4 +121,4 @@ For UI work run the Go server on `:8080`, then `cd web && bun dev`; Vite proxies
 
 ## Uninstall
 
-On each machine: `aihead logout`, then delete `~/.local/bin/aihead`. On the hub: `docker compose down -v` (removes the data volume).
+On each machine: `aihead logout`, then delete `~/.local/bin/aihead`. On the hub: `docker compose --profile tls down -v` (stops everything, including Caddy, and removes the data volumes).
