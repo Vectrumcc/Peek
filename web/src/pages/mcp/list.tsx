@@ -20,6 +20,7 @@ export function McpStatus({ s }: { s: McpServer }) {
   if (!s.enabled) return <StatusDot status="idle" label="Disabled" />
   if (s.mode === 'local') return <StatusDot status="idle" label="On devices" />
   if (s.status === 'ok') return <StatusDot status="ok" label="Connected" />
+  if (s.status === 'needs_reauth') return <StatusDot status="warn" label="Sign-in needed" />
   if (s.status === 'error') return <StatusDot status="error" label="Error" />
   return <StatusDot status="idle" label="Not tested" />
 }

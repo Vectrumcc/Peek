@@ -170,7 +170,19 @@ export interface McpSummary {
 
 export type McpMode = 'remote' | 'local'
 export type McpTransport = 'stdio' | 'http'
-export type McpStatus = 'ok' | 'error' | 'unknown'
+export type McpStatus = 'ok' | 'error' | 'unknown' | 'needs_reauth'
+export type McpAuth = 'none' | 'headers' | 'oauth'
+
+export interface McpOAuth {
+  status: 'disconnected' | 'connected' | 'needs_reauth'
+  clientId: string
+  manualClient: boolean
+  hasClientSecret: boolean
+  scopes: string
+  redirectUri: string
+  /** Access token expiry, unix ms. */
+  expiresAt: number | null
+}
 
 export interface McpTool {
   name: string
@@ -188,6 +200,8 @@ export interface McpServer {
   env: Record<string, string>
   url: string
   headers: Record<string, string>
+  auth: McpAuth
+  oauth: McpOAuth | null
   enabled: boolean
   disabledTools: string[]
   tools: McpTool[]
@@ -207,6 +221,12 @@ export interface McpBody {
   env: Record<string, string>
   url: string
   headers: Record<string, string>
+  auth: McpAuth
+  /** Owner-entered OAuth client; omit oauthClientId for an automatically registered one. */
+  oauthClientId?: string
+  /** Send the mask to keep a stored secret. */
+  oauthClientSecret?: string
+  oauthScopes?: string
   enabled?: boolean
 }
 

@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react'
-import { fromRows, KeyValueEditor, toRows, type KVRow } from '@/components/key-value-editor'
+import { fromRows, KeyValueEditor, MASK, toRows, type KVRow } from '@/components/key-value-editor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import type { McpBody, McpMode, McpServer, McpTransport } from '@/lib/types'
+import type { McpAuth, McpBody, McpMode, McpServer, McpTransport } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 export const MCP_NAME_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
@@ -36,6 +36,11 @@ export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?:
   const [url, setUrl] = useState(initial?.url ?? '')
   const [env, setEnv] = useState<KVRow[]>(toRows(initial?.env))
   const [headers, setHeaders] = useState<KVRow[]>(toRows(initial?.headers))
+  const [auth, setAuth] = useState<McpAuth>(initial?.auth ?? 'headers')
+  const manual = initial?.oauth?.manualClient ?? false
+  const [clientId, setClientId] = useState(manual ? (initial?.oauth?.clientId ?? '') : '')
+  const [clientSecret, setClientSecret] = useState(manual && initial?.oauth?.hasClientSecret ? MASK : '')
+  const [scopes, setScopes] = useState(initial?.oauth?.scopes ?? '')
   const [touched, setTouched] = useState(false)
 
   const nameError = name === 'aihead' ? '"aihead" is reserved for the hub gateway' : !MCP_NAME_RE.test(name) ? 'Use 1-48 lowercase letters, digits and dashes, starting with a letter or digit.' : ''
@@ -45,6 +50,8 @@ export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?:
     setTouched(true)
     if (nameError) return
     const stdio = transport === 'stdio'
+    const authKind: McpAuth = stdio || mode !== 'remote' ? 'headers' : auth
+    const oauth = authKind === 'oauth'
     onSubmit({
       name,
       mode,
@@ -53,7 +60,9 @@ export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?:
       args: stdio ? args.split('\n').map((a) => a.trim()).filter(Boolean) : [],
       env: stdio ? fromRows(env) : {},
       url: stdio ? '' : url.trim(),
-      headers: stdio ? {} : fromRows(headers),
+      headers: stdio || authKind !== 'headers' ? {} : fromRows(headers),
+      auth: authKind,
+      ...(oauth && { oauthClientId: clientId.trim(), oauthClientSecret: clientId.trim() ? clientSecret : '', oauthScopes: scopes }),
     })
   }
 
@@ -101,10 +110,43 @@ export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?:
             <Label htmlFor="mcp-url">URL</Label>
             <Input id="mcp-url" required type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/mcp" className="font-mono" autoComplete="off" spellCheck={false} />
           </div>
-          <div className="space-y-1.5">
-            <Label>Headers</Label>
-            <KeyValueEditor rows={headers} onChange={setHeaders} keyLabel="Header" keyPlaceholder="Authorization" addLabel="Add header" />
-          </div>
+          {mode === 'remote' && (
+            <fieldset className="space-y-1.5">
+              <legend className="text-sm font-medium">Authentication</legend>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <Choice name="mcp-auth" value="none" current={auth} onSelect={setAuth} title="None" />
+                <Choice name="mcp-auth" value="headers" current={auth} onSelect={setAuth} title="Headers or token" />
+                <Choice name="mcp-auth" value="oauth" current={auth} onSelect={setAuth} title="OAuth sign-in" />
+              </div>
+            </fieldset>
+          )}
+          {(mode !== 'remote' || auth === 'headers') && (
+            <div className="space-y-1.5">
+              <Label>Headers</Label>
+              <KeyValueEditor rows={headers} onChange={setHeaders} keyLabel="Header" keyPlaceholder="Authorization" addLabel="Add header" />
+            </div>
+          )}
+          {mode === 'remote' && auth === 'oauth' && (
+            <div className="space-y-4">
+              <p className="text-xs text-muted-foreground">Sign in from the server page after saving. Leave the client fields empty to register automatically.</p>
+              <div className="space-y-1.5">
+                <Label htmlFor="mcp-oauth-client-id">Client ID</Label>
+                {initial?.oauth && !manual && initial.oauth.clientId && !clientId ? (
+                  <p className="text-xs text-muted-foreground">Registered automatically as <span className="font-mono">{initial.oauth.clientId}</span>. Enter a client ID only to use your own.</p>
+                ) : null}
+                <Input id="mcp-oauth-client-id" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Optional" className="font-mono" autoComplete="off" spellCheck={false} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="mcp-oauth-client-secret">Client secret</Label>
+                <Input id="mcp-oauth-client-secret" type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="Optional" className="font-mono" autoComplete="new-password" disabled={!clientId.trim()} />
+                <p className="text-xs text-muted-foreground">{clientSecret === MASK ? 'A secret is stored. Clear the field to remove it, or type a new one.' : 'Only for a client ID you entered.'}</p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="mcp-oauth-scopes">Scopes</Label>
+                <Input id="mcp-oauth-scopes" value={scopes} onChange={(e) => setScopes(e.target.value)} placeholder="Optional, space-separated" className="font-mono" autoComplete="off" spellCheck={false} />
+              </div>
+            </div>
+          )}
         </>
       )}
       <Button type="submit" disabled={pending}>

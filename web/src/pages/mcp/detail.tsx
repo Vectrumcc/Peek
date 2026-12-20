@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api, ApiError } from '@/lib/api'
 import type { McpBody, McpServer, McpTool } from '@/lib/types'
 import { McpForm } from './form'
+import { OAuthCard } from './oauth-card'
 
 function ToolsTable({ server, tools }: { server: McpServer; tools: McpTool[] }) {
   const qc = useQueryClient()
@@ -104,7 +105,7 @@ function Detail({ server }: { server: McpServer }) {
 
   const tools = tested ?? server.tools
   const { devices, clients } = server.usedBy
-  const status = !server.enabled ? <StatusDot status="idle" label="Disabled" /> : !remote ? <StatusDot status="idle" label="Runs on devices" /> : server.status === 'ok' ? <StatusDot status="ok" label="Connected" /> : server.status === 'error' ? <StatusDot status="error" label="Error" /> : <StatusDot status="idle" label="Not tested yet" />
+  const status = !server.enabled ? <StatusDot status="idle" label="Disabled" /> : !remote ? <StatusDot status="idle" label="Runs on devices" /> : server.status === 'ok' ? <StatusDot status="ok" label="Connected" /> : server.status === 'needs_reauth' ? <StatusDot status="warn" label="Sign-in needed" /> : server.status === 'error' ? <StatusDot status="error" label="Error" /> : <StatusDot status="idle" label="Not tested yet" />
 
   return (
     <>
@@ -131,6 +132,8 @@ function Detail({ server }: { server: McpServer }) {
           </>
         }
       />
+
+      {remote && server.auth === 'oauth' && <OAuthCard server={server} />}
 
       <section className="mb-8 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
