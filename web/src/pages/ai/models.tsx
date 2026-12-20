@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BoxIcon } from 'lucide-react'
+import { BoxIcon, PlusIcon, XIcon } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/empty-state'
-import { KeyValueEditor, type KVRow } from '@/components/key-value-editor'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -34,25 +34,32 @@ function PriceInput({ value, label, onSave }: { value: number; label: string; on
   )
 }
 
-const toKV = (l: ModelAlias[]): KVRow[] => l.map((a) => ({ key: a.name, value: a.alias }))
+interface AliasRow {
+  name: string
+  alias: string
+  /** true = the upstream name keeps working next to the alias; false = the alias replaces it. */
+  fork: boolean
+}
 
-/** Editor for one channel. Saves the whole alias map (the endpoint replaces it), keeping each entry's `fork` flag. */
+// The server omits `fork` when false, so a missing flag means "replaces".
+const toRows = (l: ModelAlias[]): AliasRow[] => l.map((a) => ({ name: a.name, alias: a.alias, fork: a.fork === true }))
+
+/**
+ * Editor for one channel. Saves the whole alias map (the endpoint replaces it). Each row carries its own `fork`
+ * flag, so renaming or editing a row keeps it. New rows keep the original name too: a replacing alias makes the
+ * stock model id unknown, which breaks harnesses that ask for it.
+ */
 function ChannelAliases({ channel, all }: { channel: string; all: AiAliases }) {
   const qc = useQueryClient()
   const saved = all[channel] ?? []
-  const [rows, setRows] = useState<KVRow[]>(() => toKV(saved))
-  const dirty = JSON.stringify(rows) !== JSON.stringify(toKV(saved))
+  const [rows, setRows] = useState<AliasRow[]>(() => toRows(saved))
+  const dirty = JSON.stringify(rows) !== JSON.stringify(toRows(saved))
+  const set = (i: number, patch: Partial<AliasRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   const save = useMutation({
     mutationFn: () => {
-      const fork = new Map(saved.map((a) => [`${a.name}\n${a.alias}`, a.fork]))
       const next: ModelAlias[] = rows
-        .filter((r) => r.key.trim() && r.value.trim())
-        .map((r) => {
-          const a: ModelAlias = { name: r.key.trim(), alias: r.value.trim() }
-          const f = fork.get(`${a.name}\n${a.alias}`)
-          if (f) a.fork = true
-          return a
-        })
+        .filter((r) => r.name.trim() && r.alias.trim())
+        .map((r) => ({ name: r.name.trim(), alias: r.alias.trim(), fork: r.fork }))
       return api.put<AiAliases>('/api/ai/aliases', { ...all, [channel]: next })
     },
     onSuccess: (data) => {
@@ -68,10 +75,34 @@ function ChannelAliases({ channel, all }: { channel: string; all: AiAliases }) {
   return (
     <form onSubmit={submit} className="space-y-3 rounded-lg border p-4">
       <h4 className="font-mono text-sm font-medium">{channel}</h4>
-      <KeyValueEditor
-        rows={rows} onChange={setRows} keyLabel="Model" keyPlaceholder="upstream model name" valuePlaceholder="alias" addLabel="Add alias"
-        hint="Clients send the alias; the proxy forwards the upstream model. Rows without both fields are dropped."
-      />
+      <div className="space-y-2">
+        {rows.map((r, i) => (
+          <div key={i} className="flex items-center gap-2">
+            <Input
+              value={r.name} onChange={(e) => set(i, { name: e.target.value })} placeholder="upstream model name"
+              aria-label={`Model name ${i + 1}`} className="w-2/5 font-mono text-[13px]" autoComplete="off" spellCheck={false}
+            />
+            <Input
+              value={r.alias} onChange={(e) => set(i, { alias: e.target.value })} placeholder="alias"
+              aria-label={`Model alias ${i + 1}`} className="flex-1 font-mono text-[13px]" autoComplete="off" spellCheck={false}
+            />
+            <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <Checkbox checked={r.fork} onCheckedChange={(v) => set(i, { fork: v === true })} aria-label={`Keep original name too, row ${i + 1}`} />
+              Keep original name too
+            </label>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${r.name || 'alias'}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+              <XIcon />
+            </Button>
+          </div>
+        ))}
+        <Button type="button" variant="outline" size="sm" onClick={() => setRows([...rows, { name: '', alias: '', fork: true }])}>
+          <PlusIcon /> Add alias
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          Clients send the alias and the proxy forwards the upstream model. With "Keep original name too" the upstream name keeps working as well;
+          without it the alias replaces the name, and clients asking for the original name get "unknown model". Rows without both fields are dropped.
+        </p>
+      </div>
       <Button type="submit" size="sm" disabled={!dirty || save.isPending}>{save.isPending ? 'Saving...' : 'Save aliases'}</Button>
     </form>
   )

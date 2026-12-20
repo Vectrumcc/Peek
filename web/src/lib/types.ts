@@ -302,7 +302,7 @@ export interface AiLoginStatus {
 
 export type KeyKind = 'claude' | 'codex' | 'gemini' | 'openai-compat'
 
-/** name is the upstream model, alias what clients send. fork is preserved untouched on aliases. */
+/** name is the upstream model, alias what clients send. fork: the upstream name keeps working next to the alias; the server omits it when false and treats it as true when a PUT row lacks it. */
 export interface ModelAlias {
   name: string
   alias: string
