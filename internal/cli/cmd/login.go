@@ -18,7 +18,7 @@ func runLogin(c *cobra.Command, o login.Options, d Deps) error {
 	out := c.OutOrStdout()
 	post := d.PostLogin
 	if post == nil {
-		post = firstSync(out, d)
+		post = postLogin(out, d)
 	}
 	return login.Run(c.Context(), o, login.Deps{
 		Out:         out,

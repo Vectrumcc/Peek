@@ -143,6 +143,10 @@ func firstSync(out io.Writer, d Deps) func(context.Context, login.PostLoginOptio
 // installed and forget the manifest and skill cache.
 func uninstallAll(out io.Writer, d Deps) func(context.Context, config.Config) error {
 	return func(ctx context.Context, _ config.Config) error {
+		// Stop the daemon first so it cannot re-sync while we remove things.
+		if err := d.daemon().Uninstall(ctx); err != nil {
+			return fmt.Errorf("stop the daemon: %w", err)
+		}
 		adapters, err := d.adapters()
 		if err != nil {
 			return err

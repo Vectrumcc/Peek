@@ -3,7 +3,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/johannSo/ai-head/internal/cli/config"
 	"github.com/johannSo/ai-head/internal/cli/harness"
+	"github.com/johannSo/ai-head/internal/cli/hubclient"
 	"github.com/johannSo/ai-head/internal/cli/login"
 	"github.com/johannSo/ai-head/internal/protocol"
 	"github.com/johannSo/ai-head/internal/version"
@@ -25,6 +28,11 @@ type Deps struct {
 	PostLogin func(ctx context.Context, o login.PostLoginOptions) error
 	PreLogout func(ctx context.Context, c config.Config) error
 	Adapters  func() ([]harness.Adapter, error)
+	// Daemon manages the systemd user unit; nil uses the real systemd.
+	Daemon DaemonCtl
+	// Exe returns the path of the aihead binary to run as the daemon; nil
+	// uses the running executable.
+	Exe func() (string, error)
 }
 
 // DefaultDeps returns the production wiring.
@@ -54,7 +62,7 @@ func NewRoot(d Deps) *cobra.Command {
 	}
 	root.PersistentFlags().BoolVar(&loginAlias, "login", false, "alias for `aihead login`")
 	addLoginFlags(root, &lo)
-	root.AddCommand(newLoginCmd(d), newLogoutCmd(d), newStatusCmd(d), newSyncCmd(d), newVersionCmd())
+	root.AddCommand(newLoginCmd(d), newLogoutCmd(d), newStatusCmd(d), newSyncCmd(d), newDaemonCmd(d), newUpdateCmd(d), newImportCmd(d), newVersionCmd())
 	return root
 }
 
@@ -71,9 +79,24 @@ func newVersionCmd() *cobra.Command {
 func Execute() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := NewRoot(DefaultDeps()).ExecuteContext(ctx); err != nil {
-		fmt.Fprintln(os.Stderr, "aihead:", err)
+	err := NewRoot(DefaultDeps()).ExecuteContext(ctx)
+	return exitCode(os.Stderr, err)
+}
+
+// ExitRevoked is the exit code when the hub rejected the device token. The
+// systemd unit lists it in RestartPreventExitStatus.
+const ExitRevoked = 3
+
+// exitCode reports err on w and maps it to a process exit code.
+func exitCode(w io.Writer, err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, hubclient.ErrUnauthorized):
+		fmt.Fprintln(w, "aihead: device was revoked on the hub; run `aihead login` again")
+		return ExitRevoked
+	default:
+		fmt.Fprintln(w, "aihead:", err)
 		return 1
 	}
-	return 0
 }

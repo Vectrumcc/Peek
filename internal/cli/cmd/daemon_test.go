@@ -1,0 +1,204 @@
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/johannSo/ai-head/internal/cli/config"
+	"github.com/johannSo/ai-head/internal/cli/harness"
+	"github.com/johannSo/ai-head/internal/cli/hubclient"
+	"github.com/johannSo/ai-head/internal/cli/selfupdate"
+	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/ai-head/internal/version"
+)
+
+type fakeDaemon struct {
+	log        *[]string
+	installErr error
+}
+
+func (f *fakeDaemon) Install(_ context.Context, bin string) error {
+	*f.log = append(*f.log, "install "+bin)
+	return f.installErr
+}
+func (f *fakeDaemon) Uninstall(context.Context) error {
+	*f.log = append(*f.log, "uninstall")
+	return nil
+}
+func (f *fakeDaemon) UnitPath() string { return "/units/aihead.service" }
+
+func noExecAdapters(t *testing.T, home string) func() ([]harness.Adapter, error) {
+	env := harness.Env{
+		Home:     home,
+		Getenv:   func(string) string { return "" },
+		LookPath: func(string) (string, error) { return "", exec.ErrNotFound },
+		Run: func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+			t.Errorf("unexpected exec %s %v", name, args)
+			return nil, nil
+		},
+	}
+	return func() ([]harness.Adapter, error) { return harness.All(env), nil }
+}
+
+func TestLoginInstallsDaemon(t *testing.T) {
+	isolate(t)
+	home := os.Getenv("HOME")
+	srv, _ := agentHub(t)
+	var log []string
+	d := Deps{
+		Detect:   func() []protocol.Harness { return nil },
+		Adapters: noExecAdapters(t, home),
+		Daemon:   &fakeDaemon{log: &log},
+		Exe:      func() (string, error) { return "/opt/aihead", nil },
+	}
+	out, err := run(t, d, "login", "--server", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(log, ";") != "install /opt/aihead" || !strings.Contains(out, "enable-linger") {
+		t.Fatalf("log=%v out=%q", log, out)
+	}
+
+	log = nil
+	if _, err := run(t, d, "login", "--server", srv.URL, "--no-daemon"); err != nil || len(log) != 0 {
+		t.Fatalf("--no-daemon: %v %v", err, log)
+	}
+}
+
+func TestLoginDaemonFailureDoesNotFailLogin(t *testing.T) {
+	isolate(t)
+	srv, _ := agentHub(t)
+	var log []string
+	d := Deps{
+		Detect:   func() []protocol.Harness { return nil },
+		Adapters: noExecAdapters(t, os.Getenv("HOME")),
+		Daemon:   &fakeDaemon{log: &log, installErr: errors.New("systemctl not found")},
+		Exe:      func() (string, error) { return "/opt/aihead", nil },
+	}
+	out, err := run(t, d, "login", "--server", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"systemctl not found", "aihead daemon", "/units/aihead.service", "enable-linger"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := config.Load(); err != nil {
+		t.Fatal("login was undone")
+	}
+}
+
+func TestLogoutStopsDaemonBeforeUninstall(t *testing.T) {
+	isolate(t)
+	home := os.Getenv("HOME")
+	srv, _ := agentHub(t)
+	if err := config.Save(config.Config{Server: srv.URL, Token: "t", DeviceID: "d1", DeviceName: "box"}); err != nil {
+		t.Fatal(err)
+	}
+	var log []string
+	base := noExecAdapters(t, home)
+	d := Deps{
+		Daemon: &fakeDaemon{log: &log},
+		Adapters: func() ([]harness.Adapter, error) {
+			log = append(log, "adapters") // reached by the syncer uninstall
+			return base()
+		},
+	}
+	if _, err := run(t, d, "logout"); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(log, ";") != "uninstall;adapters" {
+		t.Fatalf("order = %v", log)
+	}
+}
+
+func TestImportCommand(t *testing.T) {
+	isolate(t)
+	home := os.Getenv("HOME")
+	var got protocol.ImportRequest
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/agent/import", func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&got)
+		json.NewEncoder(w).Encode(protocol.ImportResult{SkillsCreated: []string{"mine"}, MCPsCreated: []string{"foo"}})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	if err := config.Save(config.Config{Server: srv.URL, Token: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(home+"/.claude/skills/mine", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(home+"/.claude/skills/mine/SKILL.md", []byte("x"), 0o644)
+	os.WriteFile(home+"/.claude.json", []byte(`{"mcpServers":{"foo":{"type":"stdio","command":"foo"}}}`), 0o600)
+	d := Deps{Adapters: noExecAdapters(t, home)}
+
+	out, err := run(t, d, "import", "--dry-run")
+	if err != nil || !strings.Contains(out, "Would import 1 skill(s) and 1 MCP server(s)") || got.Skills != nil {
+		t.Fatalf("dry-run: %v %q %+v", err, out, got)
+	}
+	out, err = run(t, d, "import")
+	if err != nil || len(got.Skills) != 1 || got.Skills[0].Name != "mine" || len(got.MCPs) != 1 {
+		t.Fatalf("import: %v %q %+v", err, out, got)
+	}
+	if !strings.Contains(out, "Created 1 skill(s) (mine) and 1 MCP server(s) (foo).") {
+		t.Fatalf("out = %q", out)
+	}
+	if _, err := os.Stat(home + "/.claude/skills/mine/SKILL.md"); err != nil {
+		t.Fatal("import changed local files")
+	}
+}
+
+func TestUpdateCommand(t *testing.T) {
+	isolate(t)
+	exe := filepath.Join(t.TempDir(), "aihead")
+	os.WriteFile(exe, []byte("\x7fELFold"), 0o755)
+	oldExe, oldV := selfupdate.ExePath, version.Version
+	selfupdate.ExePath = func() (string, error) { return exe, nil }
+	t.Cleanup(func() { selfupdate.ExePath, version.Version = oldExe, oldV })
+	version.Version = "v1.0.0"
+
+	latest := "v1.0.0"
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/agent/state", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(protocol.DesiredState{LatestCLIVersion: latest})
+	})
+	mux.HandleFunc("GET /dl/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("\x7fELFnew")) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	config.Save(config.Config{Server: srv.URL, Token: "t"})
+
+	out, err := run(t, Deps{}, "update")
+	if err != nil || !strings.Contains(out, "Already up to date (v1.0.0).") {
+		t.Fatalf("%v %q", err, out)
+	}
+	latest = "v1.1.0"
+	out, err = run(t, Deps{}, "update")
+	if err != nil || !strings.Contains(out, "v1.0.0 -> v1.1.0") {
+		t.Fatalf("%v %q", err, out)
+	}
+	if b, _ := os.ReadFile(exe); string(b) != "\x7fELFnew" {
+		t.Fatalf("exe = %q", b)
+	}
+}
+
+func TestExitCodeRevoked(t *testing.T) {
+	var b bytes.Buffer
+	err := errors.Join(errors.New("x"), hubclient.ErrUnauthorized)
+	if code := exitCode(&b, err); code != 3 || !strings.Contains(b.String(), "device was revoked on the hub; run `aihead login` again") {
+		t.Fatalf("code=%d out=%q", code, b.String())
+	}
+	if exitCode(&b, errors.New("boom")) != 1 || exitCode(&b, nil) != 0 {
+		t.Fatal("codes")
+	}
+}
