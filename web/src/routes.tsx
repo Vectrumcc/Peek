@@ -1,6 +1,8 @@
 import { createBrowserRouter, Navigate, useLocation } from 'react-router'
 import { AppLayout, CenteredLayout, RequireAuth } from '@/components/layouts'
 import ActivatePage from '@/pages/activate'
+import DeviceDetailPage from '@/pages/devices/detail'
+import DevicesListPage from '@/pages/devices/list'
 import LoginPage from '@/pages/login'
 import NotFoundPage from '@/pages/not-found'
 import { PlaceholderPage } from '@/pages/placeholder'
@@ -35,7 +37,8 @@ export const router = createBrowserRouter([
         element: <AppLayout />,
         children: [
           { path: '/', element: ph('Dashboard', 'Fleet health and recent activity.') },
-          { path: '/devices', element: ph('Devices', 'Machines running the aihead CLI.') },
+          { path: '/devices', element: <DevicesListPage /> },
+          { path: '/devices/:id', element: <DeviceDetailPage /> },
           { path: '/skills', element: ph('Skills', 'Agent Skills distributed to your devices.') },
           { path: '/mcp', element: ph('MCP Servers', 'Upstream servers exposed locally or through the gateway.') },
           { path: '/clients', element: ph('Clients', 'Tokens for tools that connect to the gateway.') },

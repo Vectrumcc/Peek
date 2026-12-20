@@ -54,3 +54,79 @@ export interface Dashboard {
   checklist: { mcp: boolean; skill: boolean; device: boolean }
   installCommand: string
 }
+
+export interface ItemResult {
+  harness: Harness
+  kind: 'skill' | 'mcp' | 'aiproxy'
+  name: string
+  action: 'installed' | 'updated' | 'removed' | 'unchanged' | 'skipped' | 'conflict' | 'error'
+  message: string
+}
+
+export interface SyncReport {
+  revision: string
+  ok: boolean
+  harnesses: Harness[]
+  cliVersion: string
+  results: ItemResult[] | null
+}
+
+export interface Device {
+  id: string
+  name: string
+  hostname: string
+  os: string
+  arch: string
+  cliVersion: string
+  harnesses: Harness[]
+  profileId: string | null
+  lastSeenAt: number | null
+  lastSyncAt: number | null
+  lastSyncOk: boolean | null
+  lastReport: SyncReport | null
+  online: boolean
+}
+
+export type ItemKind = 'skill' | 'mcp' | 'aiproxy'
+export type Effect = 'include' | 'exclude' | 'inherit'
+
+export interface MatrixCell {
+  effective: boolean
+  source: 'profile' | 'device' | 'none'
+  effect: Effect
+  pinHash?: string
+}
+
+export interface MatrixRow {
+  itemKind: ItemKind
+  itemId: string
+  name: string
+  cells: Partial<Record<Harness, MatrixCell>>
+}
+
+export interface Matrix {
+  harnesses: Harness[]
+  rows: MatrixRow[]
+}
+
+export interface AssignmentBody {
+  harness: Harness
+  itemKind: ItemKind
+  itemId: string
+  effect: Effect
+  pinHash?: string
+}
+
+export interface SkillVersion {
+  hash: string
+  size: number
+  createdAt: number
+}
+
+/** Subset of GET /api/mcp used by the assignment matrix. */
+export interface McpSummary {
+  id: string
+  name: string
+  mode: 'remote' | 'local'
+  enabled: boolean
+}
