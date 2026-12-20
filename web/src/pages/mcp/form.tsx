@@ -27,18 +27,19 @@ function Choice<T extends string>({ name, value, current, onSelect, title, help 
 }
 
 /** Create/edit form for an MCP server. Secrets (env/headers) come in masked and go back as-is to keep them. */
-export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?: McpServer; submitLabel: string; pending: boolean; onSubmit: (b: McpBody) => void }) {
-  const [name, setName] = useState(initial?.name ?? '')
-  const [mode, setMode] = useState<McpMode>(initial?.mode ?? 'remote')
-  const [transport, setTransport] = useState<McpTransport>(initial?.transport ?? 'stdio')
-  const [command, setCommand] = useState(initial?.command ?? '')
-  const [args, setArgs] = useState((initial?.args ?? []).join('\n'))
-  const [url, setUrl] = useState(initial?.url ?? '')
-  const [env, setEnv] = useState<KVRow[]>(toRows(initial?.env))
-  const [headers, setHeaders] = useState<KVRow[]>(toRows(initial?.headers))
-  const [auth, setAuth] = useState<McpAuth>(initial?.auth ?? 'headers')
+export function McpForm({ initial, draft, submitLabel, pending, onSubmit }: { initial?: McpServer; draft?: McpBody; submitLabel: string; pending: boolean; onSubmit: (b: McpBody) => void }) {
+  const seed = initial ?? draft
+  const [name, setName] = useState(seed?.name ?? '')
+  const [mode, setMode] = useState<McpMode>(seed?.mode ?? 'remote')
+  const [transport, setTransport] = useState<McpTransport>(seed?.transport ?? 'stdio')
+  const [command, setCommand] = useState(seed?.command ?? '')
+  const [args, setArgs] = useState((seed?.args ?? []).join('\n'))
+  const [url, setUrl] = useState(seed?.url ?? '')
+  const [env, setEnv] = useState<KVRow[]>(toRows(seed?.env))
+  const [headers, setHeaders] = useState<KVRow[]>(toRows(seed?.headers))
+  const [auth, setAuth] = useState<McpAuth>(seed?.auth ?? 'headers')
   const manual = initial?.oauth?.manualClient ?? false
-  const [clientId, setClientId] = useState(manual ? (initial?.oauth?.clientId ?? '') : '')
+  const [clientId, setClientId] = useState(manual ? (initial?.oauth?.clientId ?? '') : (draft?.oauthClientId ?? ''))
   const [clientSecret, setClientSecret] = useState(manual && initial?.oauth?.hasClientSecret ? MASK : '')
   const [scopes, setScopes] = useState(initial?.oauth?.scopes ?? '')
   const [touched, setTouched] = useState(false)

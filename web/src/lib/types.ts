@@ -151,6 +151,17 @@ export interface GitSkillFound {
   description: string
 }
 
+/** POST /api/skills/git/resolve: a pasted `npx skills add` command, scanned. */
+export interface GitResolveResult {
+  url: string
+  ref: string
+  skills: GitSkillFound[] | null
+  selected: string[]
+  notes: string[] | null
+  /** The command named its skills and all were found: import without asking. */
+  auto: boolean
+}
+
 export interface GitImportResult {
   created: Skill[] | null
   skipped: { path: string; reason: string }[] | null
@@ -232,6 +243,12 @@ export interface McpBody {
   oauthClientSecret?: string
   oauthScopes?: string
   enabled?: boolean
+}
+
+/** POST /api/mcp/parse-command: a pasted install command read into form values (not saved). */
+export interface McpParsed {
+  draft: McpBody
+  notes: string[]
 }
 
 export interface McpImportResult {

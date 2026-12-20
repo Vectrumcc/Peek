@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BracesIcon, PlusIcon, ServerIcon } from 'lucide-react'
+import { BracesIcon, InfoIcon, PlusIcon, ServerIcon, WandSparklesIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -11,9 +11,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
-import type { McpBody, McpImportResult, McpServer } from '@/lib/types'
+import type { McpBody, McpImportResult, McpParsed, McpServer } from '@/lib/types'
 import { McpForm } from './form'
 
 export function McpStatus({ s }: { s: McpServer }) {
@@ -25,29 +26,102 @@ export function McpStatus({ s }: { s: McpServer }) {
   return <StatusDot status="idle" label="Not tested" />
 }
 
+const COMMAND_PLACEHOLDER = 'claude mcp add --transport http sentry https://mcp.sentry.dev/mcp'
+
+/** Paste box above the add form: reads a `claude mcp add ...` (or codex/gemini command, URL, JSON snippet) into the form. */
+function CommandPaste({ onParsed }: { onParsed: (p: McpParsed) => void }) {
+  const [text, setText] = useState('')
+  const parse = useMutation({
+    mutationFn: (command: string) => api.post<McpParsed>('/api/mcp/parse-command', { command }),
+    onSuccess: onParsed,
+  })
+  const run = (command: string) => {
+    if (command.trim()) parse.mutate(command)
+  }
+  return (
+    <div className="space-y-1.5 rounded-lg border border-dashed p-3">
+      <Label htmlFor="mcp-paste" className="flex items-center gap-1.5">
+        <WandSparklesIcon className="size-3.5 text-muted-foreground" aria-hidden /> Paste an install command
+      </Label>
+      <div className="flex items-start gap-2">
+        <Textarea
+          id="mcp-paste"
+          rows={1}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const t = e.clipboardData.getData('text')
+            if (!t.trim()) return
+            e.preventDefault()
+            setText(t.trim())
+            run(t)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              run(text)
+            }
+          }}
+          placeholder={COMMAND_PLACEHOLDER}
+          className="max-h-40 min-h-9 resize-none py-1.5 font-mono text-[13px]"
+          spellCheck={false}
+          autoComplete="off"
+        />
+        <Button type="button" variant="outline" disabled={!text.trim() || parse.isPending} onClick={() => run(text)}>
+          {parse.isPending ? 'Reading...' : 'Fill'}
+        </Button>
+      </div>
+      {parse.isError ? (
+        <p className="text-xs text-destructive" role="alert">{parse.error.message}</p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          <span className="font-mono">claude mcp add</span>, <span className="font-mono">codex mcp add</span>, <span className="font-mono">gemini mcp add</span>, a server URL or a JSON snippet. The fields below fill in for you to check.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function AddDialog({ trigger }: { trigger: ReactNode }) {
   const [open, setOpen] = useState(false)
+  const [parsed, setParsed] = useState<{ n: number; p: McpParsed } | null>(null)
   const qc = useQueryClient()
   const navigate = useNavigate()
   const create = useMutation({
     mutationFn: (b: McpBody) => api.post<McpServer>('/api/mcp', b),
     onSuccess: (s) => {
       qc.invalidateQueries({ queryKey: ['mcp'] })
-      toast.success(`Added ${s.name}`)
+      toast.success(s.auth === 'oauth' ? `Added ${s.name}. Sign in to connect it.` : `Added ${s.name}`)
       setOpen(false)
       navigate(`/mcp-servers/${s.id}`)
     },
     onError: (e) => toast.error(`Couldn't add server: ${e.message}`),
   })
+  const change = (o: boolean) => {
+    setOpen(o)
+    if (!o) setParsed(null)
+  }
+  const notes = parsed?.p.notes ?? []
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={change}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Add MCP server</DialogTitle>
-          <DialogDescription>Choose where it runs and how to reach it.</DialogDescription>
+          <DialogDescription>Paste the command from the server's docs, or fill in the fields yourself.</DialogDescription>
         </DialogHeader>
-        <McpForm submitLabel="Add server" pending={create.isPending} onSubmit={(b) => create.mutate(b)} />
+        <CommandPaste onParsed={(p) => setParsed((prev) => ({ n: (prev?.n ?? 0) + 1, p }))} />
+        {notes.length > 0 && (
+          <ul className="space-y-1 rounded-md bg-muted px-3 py-2 text-xs" aria-live="polite">
+            {notes.map((n) => (
+              <li key={n} className="flex gap-1.5">
+                <InfoIcon className="mt-px size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <span>{n}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <McpForm key={parsed?.n ?? 0} draft={parsed?.p.draft} submitLabel="Add server" pending={create.isPending} onSubmit={(b) => create.mutate(b)} />
       </DialogContent>
     </Dialog>
   )

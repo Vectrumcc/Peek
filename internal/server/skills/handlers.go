@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -31,6 +32,7 @@ func Mount(r chi.Router, d *deps.Deps) *Service {
 	r.Get("/api/skills", h.list)
 	r.Post("/api/skills", h.create)
 	r.Post("/api/skills/git/scan", h.gitScan)
+	r.Post("/api/skills/git/resolve", h.gitResolve)
 	r.Post("/api/skills/git/import", h.gitImport)
 	r.Post("/api/skills/{id}/refresh", h.refresh)
 	r.Get("/api/skills/{id}", h.get)
@@ -374,6 +376,47 @@ func (h handler) gitScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.JSON(w, 200, map[string]any{"skills": found})
+}
+
+// gitResolve reads a pasted `npx skills add ...` command (or bare source),
+// scans the repository and returns the skills it names. auto is set when the
+// command picked its skills and every one was found, so the UI can import
+// without asking.
+func (h handler) gitResolve(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Command string `json:"command"`
+		Ref     string `json:"ref"` // overrides a ref from the command
+		Token   string `json:"token"`
+	}
+	if err := httpx.Decode(r, &b); err != nil {
+		httpx.Error(w, 400, "invalid request body")
+		return
+	}
+	src, err := ParseAddCommand(b.Command)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	if ref := strings.TrimSpace(b.Ref); ref != "" {
+		src.Ref = ref
+	}
+	found, err := Scan(r.Context(), src.URL, src.Ref, b.Token)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	selected, explicit, unmatched := src.Select(found)
+	notes := src.Notes
+	for _, u := range unmatched {
+		notes = append(notes, fmt.Sprintf("No skill named %q in the repository.", u))
+	}
+	if src.Subpath != "" && len(selected) == 0 {
+		notes = append(notes, fmt.Sprintf("No skill at %s in the repository.", src.Subpath))
+	}
+	httpx.JSON(w, 200, map[string]any{
+		"url": src.URL, "ref": src.Ref, "skills": found, "selected": selected, "notes": notes,
+		"auto": explicit && len(unmatched) == 0 && len(selected) > 0,
+	})
 }
 
 func (h handler) gitImport(w http.ResponseWriter, r *http.Request) {

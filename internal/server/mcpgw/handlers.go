@@ -165,6 +165,7 @@ func Mount(r chi.Router, d *deps.Deps, m *Manager) {
 	r.Get("/api/mcp", h.list)
 	r.Post("/api/mcp", h.create)
 	r.Post("/api/mcp/import-json", h.importJSON)
+	r.Post("/api/mcp/parse-command", h.parseCommand)
 	r.Get("/api/mcp/{id}", h.get)
 	r.Patch("/api/mcp/{id}", h.patch)
 	r.Delete("/api/mcp/{id}", h.delete)

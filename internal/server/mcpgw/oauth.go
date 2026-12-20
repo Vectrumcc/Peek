@@ -174,27 +174,34 @@ func discover(ctx context.Context, serverURL string) (*discovered, error) {
 // probe sends an unauthenticated initialize and returns the challenges of a
 // 401/403 answer (none for any other outcome).
 func probe(ctx context.Context, serverURL string) []oauthex.Challenge {
+	status, hdr, err := probeStatus(ctx, serverURL)
+	if err != nil || status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return nil
+	}
+	cs, _ := oauthex.ParseWWWAuthenticate(hdr.Values("WWW-Authenticate"))
+	return cs
+}
+
+// probeStatus sends an unauthenticated initialize and returns the answer's
+// status and headers.
+func probeStatus(ctx context.Context, serverURL string) (int, http.Header, error) {
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",`+
 		`"capabilities":{},"clientInfo":{"name":"aihead","version":%q}}}`, version.Version)
 	ctx, cancel := context.WithTimeout(ctx, OAuthDiscoveryTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL, strings.NewReader(body))
 	if err != nil {
-		return nil
+		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := headerClient(nil).Do(req)
 	if err != nil {
-		return nil
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
-		return nil
-	}
-	cs, _ := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
-	return cs
+	return resp.StatusCode, resp.Header, nil
 }
 
 func challengeParam(cs []oauthex.Challenge, key string) string {

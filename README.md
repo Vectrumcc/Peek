@@ -14,8 +14,13 @@ Created in [T3 Code](https://t3.codes).
 2. **Create your account.** Read the first-run setup code from the server log (`docker compose logs aihead`, line
    `first-run setup code: XXXX-XXXX`), then open the setup screen (`/setup`) and enter it with your username and password.
    There is a single owner; setup closes afterwards. The code is regenerated at each start until the owner exists.
-3. **Add MCP servers.** MCP servers page: add stdio or remote servers by hand or paste a `mcpServers` JSON block.
-4. **Add skills.** Skills page: upload a zip/tar.gz, write one inline, or import from a git repository.
+3. **Add MCP servers.** MCP servers page: paste the install command from the server's docs into Add server
+   (`claude mcp add ...`, `codex mcp add ...`, `gemini mcp add ...`, `code --add-mcp ...`, a server URL or a one-server
+   JSON snippet) and the form fills itself; HTTP servers that answer 401 get OAuth selected. Or fill the form by hand, or
+   paste a whole `mcpServers` JSON block with Paste JSON.
+4. **Add skills.** Skills page: paste a [skills.sh](https://skills.sh) install command (`npx skills add owner/repo --skill name`),
+   a skills.sh link, `owner/repo` or a git URL; named skills import right away, otherwise pick from the list. Or upload a
+   zip/tar.gz, or write one inline.
 5. **Install the CLI on a machine** (Linux amd64/arm64):
    ```sh
    curl -fsSL http://<hub>:8080/install.sh | sh -s -- --login

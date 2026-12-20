@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { UploadIcon } from 'lucide-react'
+import { InfoIcon, UploadIcon } from 'lucide-react'
 import { useRef, useState, type DragEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
-import type { GitImportResult, GitSkillFound, Skill } from '@/lib/types'
+import type { GitImportResult, GitResolveResult, Skill } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 export const SKILL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -57,23 +57,21 @@ function UploadTab({ onCreated }: { onCreated: (s: Skill) => void }) {
   )
 }
 
+/** Joins a pasted multi-line shell command (backslash continuations) into one line. */
+const oneLine = (t: string) => t.replace(/\\\r?\n\s*/g, ' ').replace(/\s*\r?\n\s*/g, ' ').trim()
+
 function GitTab({ onDone }: { onDone: (created: Skill[]) => void }) {
   const [url, setUrl] = useState('')
   const [ref, setRef] = useState('')
   const [token, setToken] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const scan = useMutation({
-    mutationFn: () => api.post<{ skills: GitSkillFound[] | null }>('/api/skills/git/scan', { url: url.trim(), ref: ref.trim(), token: token.trim() }),
-    onSuccess: (r) => setPicked(new Set((r.skills ?? []).map((s) => s.path))),
-    onError: (e) => toast.error(`Scan failed: ${e.message}`),
-  })
-  const found = scan.data?.skills ?? []
   const imp = useMutation({
-    mutationFn: () => api.post<GitImportResult>('/api/skills/git/import', { url: url.trim(), ref: ref.trim(), token: token.trim(), paths: [...picked] }),
+    mutationFn: (src: { url: string; ref: string; paths: string[] }) =>
+      api.post<GitImportResult>('/api/skills/git/import', { ...src, token: token.trim() }),
     onSuccess: (r) => {
       const created = r.created ?? []
       const skipped = r.skipped ?? []
-      if (created.length) toast.success(`Imported ${created.length} skill${created.length === 1 ? '' : 's'}`)
+      if (created.length) toast.success(`Imported ${created.map((s) => s.name).join(', ')}`)
       if (skipped.length) {
         toast.warning(`Skipped ${skipped.length}`, { description: skipped.map((s) => `${s.path}: ${s.reason}`).join('\n'), duration: 10_000, className: 'whitespace-pre-line' })
       }
@@ -81,32 +79,75 @@ function GitTab({ onDone }: { onDone: (created: Skill[]) => void }) {
     },
     onError: (e) => toast.error(`Import failed: ${e.message}`),
   })
+  // Resolve takes a repo URL, owner/repo, a skills.sh link or a whole `npx skills add` command.
+  const scan = useMutation({
+    mutationFn: (src: { command: string; ref: string }) => api.post<GitResolveResult>('/api/skills/git/resolve', { ...src, token: token.trim() }),
+    onSuccess: (r) => {
+      setUrl(r.url)
+      setRef(r.ref)
+      setPicked(new Set(r.selected))
+      if (r.auto) imp.mutate({ url: r.url, ref: r.ref, paths: r.selected })
+    },
+    onError: (e) => toast.error(`Scan failed: ${e.message}`),
+  })
+  const found = scan.data?.skills ?? []
+  const notes = scan.data?.notes ?? []
   const toggle = (path: string) =>
     setPicked((p) => {
       const n = new Set(p)
       if (!n.delete(path)) n.add(path)
       return n
     })
+  const busy = scan.isPending || imp.isPending
   return (
     <div className="space-y-4">
-      <form className="grid grid-cols-[1fr_8rem] gap-2" onSubmit={(e) => { e.preventDefault(); if (url.trim()) scan.mutate() }}>
+      <form className="grid grid-cols-[1fr_8rem] gap-2" onSubmit={(e) => { e.preventDefault(); if (url.trim()) scan.mutate({ command: url.trim(), ref: ref.trim() }) }}>
         <div className="space-y-1.5">
-          <Label htmlFor="git-url">Repository URL</Label>
-          <Input id="git-url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/org/skills" className="font-mono" />
+          <Label htmlFor="git-url">Repository or install command</Label>
+          <Input
+            id="git-url"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            onPaste={(e) => {
+              const t = oneLine(e.clipboardData.getData('text'))
+              if (!t) return
+              e.preventDefault()
+              setUrl(t)
+              setRef('') // a new paste carries its own ref, if any
+              scan.mutate({ command: t, ref: '' })
+            }}
+            placeholder="npx skills add owner/repo --skill name"
+            className="font-mono"
+            spellCheck={false}
+            autoComplete="off"
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="git-ref">Ref</Label>
           <Input id="git-ref" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="default" className="font-mono" />
         </div>
+        <p className="col-span-2 text-xs text-muted-foreground">
+          Paste the install command from <a href="https://skills.sh" target="_blank" rel="noreferrer" className="underline underline-offset-2">skills.sh</a>, a skills.sh link, <span className="font-mono">owner/repo</span> or a git URL. Named skills import right away.
+        </p>
         <div className="col-span-2 space-y-1.5">
           <Label htmlFor="git-token">Access token (private repos)</Label>
           <Input id="git-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="optional" className="font-mono" />
           <p className="text-xs text-muted-foreground">Stored encrypted on the hub and used only to clone. It never appears in the repository URL.</p>
         </div>
-        <Button type="submit" variant="outline" className="col-span-2" disabled={!url.trim() || scan.isPending}>
-          {scan.isPending ? 'Scanning...' : 'Scan'}
+        <Button type="submit" variant="outline" className="col-span-2" disabled={!url.trim() || busy}>
+          {scan.isPending ? 'Scanning...' : imp.isPending ? 'Importing...' : 'Scan'}
         </Button>
       </form>
+      {notes.length > 0 && (
+        <ul className="space-y-1 rounded-md bg-muted px-3 py-2 text-xs" aria-live="polite">
+          {notes.map((n) => (
+            <li key={n} className="flex gap-1.5">
+              <InfoIcon className="mt-px size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span>{n}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {scan.isSuccess &&
         (found.length === 0 ? (
           <p className="text-sm text-muted-foreground">No skills found: no folder with a SKILL.md.</p>
@@ -125,7 +166,7 @@ function GitTab({ onDone }: { onDone: (created: Skill[]) => void }) {
                 </li>
               ))}
             </ul>
-            <Button className="w-full" disabled={picked.size === 0 || imp.isPending} onClick={() => imp.mutate()}>
+            <Button className="w-full" disabled={picked.size === 0 || busy} onClick={() => imp.mutate({ url: url.trim(), ref: ref.trim(), paths: [...picked] })}>
               {imp.isPending ? 'Importing...' : `Import ${picked.size} skill${picked.size === 1 ? '' : 's'}`}
             </Button>
           </>
@@ -163,7 +204,7 @@ function NewTab({ onCreated }: { onCreated: (s: Skill) => void }) {
   )
 }
 
-/** Add-skill dialog: upload an archive, import from git, or start from a template. */
+/** Add-skill dialog: paste a skills.sh command or git source, upload an archive, or start from a template. */
 export function AddSkillDialog({ trigger }: { trigger: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const qc = useQueryClient()
@@ -185,10 +226,10 @@ export function AddSkillDialog({ trigger }: { trigger: React.ReactNode }) {
           <DialogTitle>Add skill</DialogTitle>
           <DialogDescription>Skills are folders with a SKILL.md that agents load on demand.</DialogDescription>
         </DialogHeader>
-        <Tabs defaultValue="upload">
+        <Tabs defaultValue="git">
           <TabsList className="w-full">
+            <TabsTrigger value="git">skills.sh / Git</TabsTrigger>
             <TabsTrigger value="upload">Upload</TabsTrigger>
-            <TabsTrigger value="git">Git</TabsTrigger>
             <TabsTrigger value="new">New</TabsTrigger>
           </TabsList>
           <TabsContent value="upload" className="pt-3"><UploadTab onCreated={one} /></TabsContent>
