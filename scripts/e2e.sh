@@ -42,7 +42,8 @@ api() { # api METHOD PATH [JSON]
 }
 
 # compose copy with an absolute build context
-sed "s|build: \.|build: $ROOT|" "$ROOT/docker-compose.yml" >"$WORK/compose/docker-compose.yml"
+sed "s|context: \.\$|context: $ROOT|" "$ROOT/docker-compose.yml" >"$WORK/compose/docker-compose.yml"
+grep -q "context: $ROOT\$" "$WORK/compose/docker-compose.yml" || { echo "FAIL: compose build context not rewritten"; exit 1; }
 
 echo "== build and start hub ($PROJECT on :$PORT)"
 dc build
