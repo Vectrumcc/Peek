@@ -11,6 +11,12 @@ args = ["--flag"]
 
 [mcp_servers.foreign.env]
 TOKEN = "user-secret"
+PORT = 8080
+
+[mcp_servers.odd]
+url = "https://odd.example/mcp"
+startup_timeout_sec = 10
+http_headers = { X-Count = 3 }
 
 # another provider the user configured
 [model_providers.other]

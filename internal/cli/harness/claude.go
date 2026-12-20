@@ -20,12 +20,23 @@ func (c *claude) ID() protocol.Harness { return protocol.ClaudeCode }
 
 func (c *claude) dir() string { return filepath.Join(c.env.Home, ".claude") }
 
-func (c *claude) Detect() bool { return c.env.onPath("claude") || dirExists(c.dir()) }
+func (c *claude) Detect() bool {
+	if d := c.env.getenv("CLAUDE_CONFIG_DIR"); d != "" && dirExists(d) {
+		return true
+	}
+	return c.env.onPath("claude") || dirExists(c.dir())
+}
 
 // SkillsDir stays under ~/.claude even with CLAUDE_CONFIG_DIR set.
 func (c *claude) SkillsDir() string { return filepath.Join(c.dir(), "skills") }
 
-func (c *claude) settingsFile() string { return filepath.Join(c.dir(), "settings.json") }
+// settingsFile is $CLAUDE_CONFIG_DIR/settings.json, else ~/.claude/settings.json.
+func (c *claude) settingsFile() string {
+	if d := c.env.getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return filepath.Join(d, "settings.json")
+	}
+	return filepath.Join(c.dir(), "settings.json")
+}
 
 // stateFile is where Claude keeps user-scope MCP servers.
 func (c *claude) stateFile() string {
@@ -48,6 +59,13 @@ type claudeMCP struct {
 }
 
 func (c *claude) ListMCP() (map[string]protocol.MCPEntry, error) {
+	all, err := c.servers()
+	return known(all), err
+}
+
+// servers returns one entry per mcpServers key, decoded leniently; entries
+// it cannot make sense of keep an empty Type so they still count as taken.
+func (c *claude) servers() (map[string]protocol.MCPEntry, error) {
 	data, _, exists, err := readConfig(c.stateFile())
 	if err != nil || !exists {
 		return map[string]protocol.MCPEntry{}, err
@@ -56,14 +74,19 @@ func (c *claude) ListMCP() (map[string]protocol.MCPEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", c.stateFile(), err)
 	}
-	var servers map[string]claudeMCP
-	if _, err := doc.get([]string{"mcpServers"}, &servers); err != nil {
+	var raw map[string]json.RawMessage
+	if _, err := doc.get([]string{"mcpServers"}, &raw); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", c.stateFile(), err)
 	}
-	out := make(map[string]protocol.MCPEntry, len(servers))
-	for name, s := range servers {
-		e := protocol.MCPEntry{Name: name, Type: s.Type, Command: s.Command, Args: s.Args, Env: s.Env, URL: s.URL, Headers: s.Headers}
-		if e.Type == "" {
+	out := make(map[string]protocol.MCPEntry, len(raw))
+	for name, r := range raw {
+		m, _ := looseObject(r)
+		e := protocol.MCPEntry{
+			Name: name, Type: looseString(m["type"]),
+			Command: looseString(m["command"]), Args: looseStrings(m["args"]), Env: looseStringMap(m["env"]),
+			URL: looseString(m["url"]), Headers: looseStringMap(m["headers"]),
+		}
+		if e.Type == "" && e.Command != "" {
 			e.Type = "stdio" // Claude omits the type for stdio servers
 		}
 		out[name] = e
@@ -72,14 +95,14 @@ func (c *claude) ListMCP() (map[string]protocol.MCPEntry, error) {
 }
 
 func (c *claude) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
-	current, err := c.ListMCP()
+	current, err := c.servers()
 	if err != nil {
 		return nil, err
 	}
 	p := planMCP(current, entries, owned, ownedForeign(current, owned))
 	var errs []error
 	for _, name := range p.remove {
-		if _, err := c.env.run("claude", "mcp", "remove", "--scope", "user", name); err != nil {
+		if _, err := c.env.run(nil, "claude", "mcp", "remove", "--scope", "user", name); err != nil {
 			errs = append(errs, fmt.Errorf("remove mcp %s: %w", name, err))
 		}
 	}
@@ -97,9 +120,11 @@ func (c *claude) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string
 		if _, exists := current[e.Name]; exists {
 			// add-json fails on existing names; a failed remove surfaces
 			// as the add error below.
-			_, _ = c.env.run("claude", "mcp", "remove", "--scope", "user", e.Name)
+			_, _ = c.env.run(nil, "claude", "mcp", "remove", "--scope", "user", e.Name)
 		}
-		if _, err := c.env.run("claude", "mcp", "add-json", "--scope", "user", e.Name, string(body)); err != nil {
+		// "-" makes add-json read the JSON from stdin, keeping MCP secrets
+		// out of argv (visible to other local users via /proc).
+		if _, err := c.env.run(body, "claude", "mcp", "add-json", "--scope", "user", e.Name, "-"); err != nil {
 			errs = append(errs, fmt.Errorf("add mcp %s: %w", e.Name, err))
 			continue
 		}
@@ -154,7 +179,7 @@ func (c *claude) SetAIProxy(cfg *protocol.AIProxyConfig) error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	return writeConfig(path, ensureNewline(doc.bytes()), 0o644)
+	return writeConfig(path, ensureNewline(doc.bytes()), 0o600) // holds the aih_key_ token
 }
 
 func ensureNewline(b []byte) []byte {

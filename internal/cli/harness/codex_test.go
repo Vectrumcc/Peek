@@ -63,7 +63,7 @@ func testCodexApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, []string{"aihead", "files"}); err != nil {
 		t.Fatal(err)
 	}
-	cur, _ := a.ListMCP()
+	cur := listMCP(t, a)
 	if _, ok := cur["files"]; ok {
 		t.Fatal("owned entry not removed")
 	}
@@ -97,8 +97,8 @@ func testCodexApplyHTTPWithHeader(t *testing.T) {
 	if srv["url"] != gatewayEntry.URL || srv["http_headers"].(map[string]any)["Authorization"] != "Bearer aih_mcp_abc" {
 		t.Fatalf("unexpected entry %v", srv)
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("new config mode = %v, want 0600", fi.Mode().Perm())
+	if m := fileMode(t, path); m != 0o600 {
+		t.Fatalf("new config mode = %v, want 0600", m)
 	}
 }
 
@@ -142,6 +142,17 @@ func testCodexAIProxySetUnset(t *testing.T) {
 		t.Fatal("foreign provider lost")
 	}
 
+	// Setting the same proxy again must not write: a read-only dir would
+	// make any rewrite fail.
+	dir := filepath.Dir(path)
+	must(t, os.Chmod(dir, 0o500))
+	err := a.SetAIProxy(proxyCfg)
+	must(t, os.Chmod(dir, 0o700))
+	must(t, err)
+	if !bytesEqual(readFile(t, path), got) {
+		t.Fatal("second set changed the file")
+	}
+
 	// MCP and proxy blocks coexist and are removed independently.
 	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, nil); err != nil {
 		t.Fatal(err)
@@ -150,7 +161,7 @@ func testCodexAIProxySetUnset(t *testing.T) {
 	if err := a.SetAIProxy(nil); err != nil {
 		t.Fatal(err)
 	}
-	if cur, _ := a.ListMCP(); cur["aihead"].URL != gatewayEntry.URL {
+	if listMCP(t, a)["aihead"].URL != gatewayEntry.URL {
 		t.Fatal("unsetting the proxy dropped the MCP entry")
 	}
 	if _, err := a.ApplyMCP(nil, []string{"aihead"}); err != nil {
@@ -172,18 +183,44 @@ func testCodexAIProxySetUnset(t *testing.T) {
 
 	// A foreign [model_providers.aihead] table is a conflict too.
 	_, a, path, _ = codexSetup(t, "")
-	os.MkdirAll(filepath.Dir(path), 0o755)
-	os.WriteFile(path, []byte("[model_providers.aihead]\nname = \"mine\"\n"), 0o600)
+	writeFile(t, path, []byte("[model_providers.aihead]\nname = \"mine\"\n"), 0o600)
 	sameStrings(t, "conflicts", conflictNames(t, a.SetAIProxy(proxyCfg)), []string{AIProxyItem})
+
+	// The user adds their own model_provider after ours was set: our blocks
+	// are dropped so the file never holds duplicate keys.
+	_, a, path, before = codexSetup(t, "codex/before.toml")
+	must(t, a.SetAIProxy(proxyCfg))
+	user := "model_provider = \"mine\"\n"
+	withOurs := string(readFile(t, path))
+	end := strings.Index(withOurs, codexEnd+"\n") + len(codexEnd) + 1
+	writeFile(t, path, []byte(withOurs[:end]+user+withOurs[end:]), 0o600)
+	sameStrings(t, "conflicts", conflictNames(t, a.SetAIProxy(proxyCfg)), []string{AIProxyItem})
+	doc = mustTOML(t, readFile(t, path))
+	if doc["model_provider"] != "mine" || dig(doc, "model_providers", "aihead") != nil {
+		t.Fatalf("our proxy blocks not dropped: %v", doc)
+	}
+	if got, want := string(readFile(t, path)), user+string(before); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestCodexListMCPLenient(t *testing.T) {
+	_, a, _, _ := codexSetup(t, "codex/before.toml")
+	cur := listMCP(t, a)
+	if f := cur["foreign"]; f.Command != "foreign-bin" || f.Env["PORT"] != "8080" || f.Env["TOKEN"] != "user-secret" {
+		t.Fatalf("foreign = %+v", f)
+	}
+	if o := cur["odd"]; o.Type != "http" || o.URL != "https://odd.example/mcp" || o.Headers["X-Count"] != "3" {
+		t.Fatalf("odd = %+v", o)
+	}
 }
 
 func TestCodexRejectsBrokenFiles(t *testing.T) {
 	_, a, path, _ := codexSetup(t, "")
-	os.MkdirAll(filepath.Dir(path), 0o755)
 
 	// Unterminated managed block: refuse to touch the file.
 	broken := "model = \"x\"\n" + codexBegin + "\n[mcp_servers.aihead]\n"
-	os.WriteFile(path, []byte(broken), 0o600)
+	writeFile(t, path, []byte(broken), 0o600)
 	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, nil); err == nil {
 		t.Fatal("want error for unterminated block")
 	}
@@ -194,7 +231,7 @@ func TestCodexRejectsBrokenFiles(t *testing.T) {
 	// An inline mcp_servers table cannot be extended: the result would be
 	// invalid TOML, so nothing is written.
 	inline := "mcp_servers = { foreign = { command = \"x\" } }\n"
-	os.WriteFile(path, []byte(inline), 0o600)
+	writeFile(t, path, []byte(inline), 0o600)
 	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, nil); err == nil {
 		t.Fatal("want error for unextendable inline table")
 	}

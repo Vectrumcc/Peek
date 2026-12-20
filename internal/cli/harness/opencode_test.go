@@ -2,7 +2,6 @@ package harness
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -66,7 +65,7 @@ func testOpenCodeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	}
 	roundTripEntries(t, a, gatewayEntry, stdioEntry)
 
-	cur, _ := a.ListMCP()
+	cur := listMCP(t, a)
 	if cur["legacy"].URL != "https://legacy.example/mcp" || cur["foreign"].Command != "foreign-bin" {
 		t.Fatalf("ListMCP misses foreign/deprecated entries: %+v", cur)
 	}
@@ -112,8 +111,8 @@ func testOpenCodeApplyHTTPWithHeader(t *testing.T) {
 		dig(doc, "mcp", "servers", "aihead", "headers", "Authorization") != "Bearer aih_mcp_abc" {
 		t.Fatalf("unexpected doc %v", doc)
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("new config mode = %v, want 0600", fi.Mode().Perm())
+	if m := fileMode(t, path); m != 0o600 {
+		t.Fatalf("new config mode = %v, want 0600", m)
 	}
 }
 
@@ -175,5 +174,30 @@ func testOpenCodeAIProxySetUnset(t *testing.T) {
 	}
 	if !bytesEqual(readFile(t, path), before) {
 		t.Fatal("foreign provider settings modified")
+	}
+}
+
+// Entries we cannot fully decode (oauth object, string command, unknown
+// type) are still foreign: never overwritten, still listed where possible.
+func TestOpenCodeUndecodableEntriesAreForeign(t *testing.T) {
+	_, a, path, before := openCodeSetup(t, "opencode/oauth.jsonc", "opencode.jsonc")
+	odd := protocol.MCPEntry{Name: "odd", Type: "stdio", Command: "x"}
+	future := protocol.MCPEntry{Name: "future", Type: "http", URL: "https://hub.example/f"}
+	written, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, odd, future}, nil)
+	sameStrings(t, "conflicts", conflictNames(t, err), []string{"aihead", "odd", "future"})
+	sameStrings(t, "written", written, nil)
+	if !bytesEqual(readFile(t, path), before) {
+		t.Fatalf("foreign entries modified:\n%s", readFile(t, path))
+	}
+
+	cur := listMCP(t, a)
+	if e := cur["aihead"]; e.Type != "http" || e.URL != "https://user.example/mcp" {
+		t.Fatalf("oauth entry listed as %+v", e)
+	}
+	if e := cur["odd"]; e.Command != "single-string-command" || len(e.Args) != 0 || e.Env["PORT"] != "8080" {
+		t.Fatalf("odd entry listed as %+v", e)
+	}
+	if _, ok := cur["future"]; ok {
+		t.Fatal("unknown type must not be listed for import")
 	}
 }

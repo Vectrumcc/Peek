@@ -42,8 +42,9 @@ func (o *openCode) configFile() string {
 
 func (o *openCode) ConfigFiles() []string { return []string{o.configFile()} }
 
-// openCodeMCP covers both the v2 mcp.servers.<n> shape and the deprecated
-// mcp.<n> shape (same fields).
+// openCodeMCP is the v2 mcp.servers.<n> shape we write. Reading is lenient
+// (decodeOpenCodeMCP) because user entries may use fields we do not model,
+// such as an oauth object.
 type openCodeMCP struct {
 	Type        string            `json:"type"`
 	Command     []string          `json:"command,omitempty"`
@@ -69,7 +70,10 @@ func (o *openCode) load() (*jsonDoc, string, error) {
 	return doc, path, nil
 }
 
-// entries returns the v2 servers and, separately, deprecated mcp.<n> ones.
+// entries returns one entry per key of mcp.servers and, separately, per
+// deprecated mcp.<n> key. Values are decoded leniently: a shape we do not
+// understand keeps an empty Type, so the name still counts as taken and is
+// never overwritten.
 func (o *openCode) entries(doc *jsonDoc) (servers, legacy map[string]protocol.MCPEntry, err error) {
 	servers, legacy = map[string]protocol.MCPEntry{}, map[string]protocol.MCPEntry{}
 	var raw map[string]json.RawMessage
@@ -77,9 +81,7 @@ func (o *openCode) entries(doc *jsonDoc) (servers, legacy map[string]protocol.MC
 		return nil, nil, err
 	}
 	for name, r := range raw {
-		if e, ok := decodeOpenCodeMCP(name, r); ok {
-			servers[name] = e
-		}
+		servers[name] = decodeOpenCodeMCP(name, r)
 	}
 	raw = nil
 	if _, err := doc.get([]string{"mcp"}, &raw); err != nil {
@@ -89,29 +91,24 @@ func (o *openCode) entries(doc *jsonDoc) (servers, legacy map[string]protocol.MC
 		if name == "servers" || name == "timeout" {
 			continue
 		}
-		if e, ok := decodeOpenCodeMCP(name, r); ok {
-			legacy[name] = e
-		}
+		legacy[name] = decodeOpenCodeMCP(name, r)
 	}
 	return servers, legacy, nil
 }
 
-func decodeOpenCodeMCP(name string, r json.RawMessage) (protocol.MCPEntry, bool) {
-	var m openCodeMCP
-	if json.Unmarshal(r, &m) != nil {
-		return protocol.MCPEntry{}, false
-	}
-	switch m.Type {
+func decodeOpenCodeMCP(name string, r json.RawMessage) protocol.MCPEntry {
+	m, _ := looseObject(r)
+	switch looseString(m["type"]) {
 	case "local":
-		e := protocol.MCPEntry{Name: name, Type: "stdio", Env: m.Environment}
-		if len(m.Command) > 0 {
-			e.Command, e.Args = m.Command[0], m.Command[1:]
+		e := protocol.MCPEntry{Name: name, Type: "stdio", Env: looseStringMap(m["environment"])}
+		if cmd := looseStrings(m["command"]); len(cmd) > 0 {
+			e.Command, e.Args = cmd[0], cmd[1:]
 		}
-		return e, true
+		return e
 	case "remote":
-		return protocol.MCPEntry{Name: name, Type: "http", URL: m.URL, Headers: m.Headers}, true
+		return protocol.MCPEntry{Name: name, Type: "http", URL: looseString(m["url"]), Headers: looseStringMap(m["headers"])}
 	}
-	return protocol.MCPEntry{}, false
+	return protocol.MCPEntry{Name: name}
 }
 
 func openCodeMCPFor(e protocol.MCPEntry) openCodeMCP {
@@ -136,7 +133,7 @@ func (o *openCode) ListMCP() (map[string]protocol.MCPEntry, error) {
 			servers[name] = e
 		}
 	}
-	return servers, nil
+	return known(servers), nil
 }
 
 func (o *openCode) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {

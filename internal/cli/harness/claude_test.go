@@ -10,13 +10,25 @@ import (
 	"github.com/johannSo/ai-head/internal/protocol"
 )
 
-func callsText(calls [][]string) []byte {
+func callsText(r *fakeRunner) []byte {
 	var b strings.Builder
-	for _, c := range calls {
+	for i, c := range r.calls {
 		b.WriteString(strings.Join(c, " "))
+		if r.stdin[i] != "" {
+			b.WriteString(" <<< " + r.stdin[i])
+		}
 		b.WriteString("\n")
 	}
 	return []byte(b.String())
+}
+
+// onlyCall asserts exactly one exec happened and returns its argv and stdin.
+func onlyCall(t *testing.T, r *fakeRunner) ([]string, string) {
+	t.Helper()
+	if len(r.calls) != 1 {
+		t.Fatalf("want exactly one exec call, got %q", r.calls)
+	}
+	return r.calls[0], r.stdin[0]
 }
 
 func testClaudeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
@@ -31,10 +43,14 @@ func testClaudeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameStrings(t, "written", written, []string{"aihead", "files"})
-	golden(t, "claude-code/after_apply.calls", callsText(te.runner.calls))
+	golden(t, "claude-code/after_apply.calls", callsText(te.runner))
 	for _, c := range te.runner.calls {
-		if strings.Contains(strings.Join(c, " "), "foreign") {
+		argv := strings.Join(c, " ")
+		if strings.Contains(argv, "foreign") || strings.Contains(argv, "weird") {
 			t.Fatalf("foreign entry touched: %v", c)
+		}
+		if strings.Contains(argv, "aih_mcp_") || strings.Contains(argv, "s3cr") {
+			t.Fatalf("secret in argv: %v", c)
 		}
 	}
 	if !bytesEqual(readFile(t, state), before) {
@@ -42,10 +58,12 @@ func testClaudeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	}
 
 	// A desired entry whose name is taken by a foreign entry is a conflict.
-	te.runner.calls = nil
+	// Entries that do not decode cleanly still count as foreign.
+	te.runner.calls, te.runner.stdin = nil, nil
 	foreign := protocol.MCPEntry{Name: "foreign", Type: "http", URL: "https://hub.example/x"}
-	written, err = a.ApplyMCP([]protocol.MCPEntry{foreign}, nil)
-	sameStrings(t, "conflicts", conflictNames(t, err), []string{"foreign"})
+	weird := protocol.MCPEntry{Name: "weird", Type: "http", URL: "https://hub.example/w"}
+	written, err = a.ApplyMCP([]protocol.MCPEntry{foreign, weird}, nil)
+	sameStrings(t, "conflicts", conflictNames(t, err), []string{"foreign", "weird"})
 	sameStrings(t, "written", written, nil)
 	if len(te.runner.calls) != 0 {
 		t.Fatalf("conflict must not exec: %v", te.runner.calls)
@@ -70,6 +88,11 @@ func testClaudeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 		t.Fatalf("exec failure must not be a conflict: %v", err)
 	}
 	sameStrings(t, "written", written, []string{"files"})
+
+	// Lenient listing keeps entries with odd fields.
+	if w := listMCP(t, a)["weird"]; w.Type != "stdio" || w.Command != "weird-bin" || w.Env["PORT"] != "8080" {
+		t.Fatalf("weird entry listed as %+v", w)
+	}
 }
 
 func testClaudeApplyHTTPWithHeader(t *testing.T) {
@@ -79,10 +102,10 @@ func testClaudeApplyHTTPWithHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameStrings(t, "written", written, []string{"aihead"})
-	sameStrings(t, "calls", te.runner.calls[0], []string{"claude", "mcp", "add-json", "--scope", "user", "aihead",
-		`{"type":"http","url":"https://hub.example/mcp","headers":{"Authorization":"Bearer aih_mcp_abc"}}`})
-	if len(te.runner.calls) != 1 {
-		t.Fatalf("absent entry must not be removed first: %v", te.runner.calls)
+	argv, stdin := onlyCall(t, te.runner) // an absent entry is not removed first
+	sameStrings(t, "argv", argv, []string{"claude", "mcp", "add-json", "--scope", "user", "aihead", "-"})
+	if want := `{"type":"http","url":"https://hub.example/mcp","headers":{"Authorization":"Bearer aih_mcp_abc"}}`; stdin != want {
+		t.Fatalf("stdin = %s, want %s", stdin, want)
 	}
 }
 
@@ -94,20 +117,30 @@ func testClaudeApplyStdioWithEnv(t *testing.T) {
 	if _, err := a.ApplyMCP([]protocol.MCPEntry{stdioEntry}, nil); err != nil {
 		t.Fatal(err)
 	}
-	sameStrings(t, "calls", te.runner.calls[0], []string{"claude", "mcp", "add-json", "--scope", "user", "files",
-		`{"type":"stdio","command":"npx","args":["-y","@mcp/files","/tmp"],"env":{"API_TOKEN":"s3cr\"et","DEBUG":"1"}}`})
+	argv, stdin := onlyCall(t, te.runner)
+	sameStrings(t, "argv", argv, []string{"claude", "mcp", "add-json", "--scope", "user", "files", "-"})
+	if want := `{"type":"stdio","command":"npx","args":["-y","@mcp/files","/tmp"],"env":{"API_TOKEN":"s3cr\"et","DEBUG":"1"}}`; stdin != want {
+		t.Fatalf("stdin = %s, want %s", stdin, want)
+	}
 
 	state := `{"mcpServers":{"files":{"type":"stdio","command":"npx","args":["-y","@mcp/files","/tmp"],"env":{"API_TOKEN":"s3cr\"et","DEBUG":"1"}}}}`
-	os.MkdirAll(te.vars["CLAUDE_CONFIG_DIR"], 0o755)
-	os.WriteFile(filepath.Join(te.vars["CLAUDE_CONFIG_DIR"], ".claude.json"), []byte(state), 0o600)
-	te.runner.calls = nil
+	writeFile(t, filepath.Join(te.vars["CLAUDE_CONFIG_DIR"], ".claude.json"), []byte(state), 0o600)
+	te.runner.calls, te.runner.stdin = nil, nil
 	written, err := a.ApplyMCP([]protocol.MCPEntry{stdioEntry}, []string{"files"})
 	if err != nil || len(written) != 0 || len(te.runner.calls) != 0 {
 		t.Fatalf("want no-op, written=%v err=%v calls=%v", written, err, te.runner.calls)
 	}
 	roundTripEntries(t, a, stdioEntry)
-	if files := a.ConfigFiles(); len(files) != 2 || files[1] != filepath.Join(te.vars["CLAUDE_CONFIG_DIR"], ".claude.json") {
-		t.Fatalf("ConfigFiles = %v", files)
+	cfg := te.vars["CLAUDE_CONFIG_DIR"]
+	sameStrings(t, "ConfigFiles", a.ConfigFiles(), []string{filepath.Join(cfg, "settings.json"), filepath.Join(cfg, ".claude.json")})
+
+	// The AI proxy follows CLAUDE_CONFIG_DIR too.
+	must(t, a.SetAIProxy(proxyCfg))
+	if mustJSONC(t, readFile(t, filepath.Join(cfg, "settings.json")))["env"] == nil {
+		t.Fatal("proxy not written to $CLAUDE_CONFIG_DIR/settings.json")
+	}
+	if _, err := os.Stat(filepath.Join(te.Home, ".claude", "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("~/.claude/settings.json written although CLAUDE_CONFIG_DIR is set: %v", err)
 	}
 }
 
@@ -115,7 +148,7 @@ func testClaudeAIProxySetUnset(t *testing.T) {
 	te := newTestEnv(t)
 	settings := filepath.Join(te.Home, ".claude", "settings.json")
 	copyFixture(t, "claude-code/settings_before.json", settings)
-	os.Chmod(settings, 0o600)
+	must(t, os.Chmod(settings, 0o640))
 	before := readFile(t, settings)
 	a := NewClaude(te.Env)
 
@@ -123,8 +156,8 @@ func testClaudeAIProxySetUnset(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "claude-code/settings_after_set.json", readFile(t, settings))
-	if fi, _ := os.Stat(settings); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode changed to %v", fi.Mode().Perm())
+	if m := fileMode(t, settings); m != 0o640 {
+		t.Fatalf("existing mode changed to %v", m)
 	}
 	if err := a.SetAIProxy(proxyCfg); err != nil {
 		t.Fatal(err)
@@ -149,12 +182,15 @@ func testClaudeAIProxySetUnset(t *testing.T) {
 		t.Fatal("foreign proxy settings modified")
 	}
 
-	// Missing settings.json is created.
-	os.Remove(settings)
+	// Missing settings.json is created private: it holds the key.
+	must(t, os.Remove(settings))
 	if err := a.SetAIProxy(proxyCfg); err != nil {
 		t.Fatal(err)
 	}
 	golden(t, "claude-code/settings_created.json", readFile(t, settings))
+	if m := fileMode(t, settings); m != 0o600 {
+		t.Fatalf("new settings.json mode = %v, want 0600", m)
+	}
 	if err := a.SetAIProxy(nil); err != nil {
 		t.Fatal(err)
 	}

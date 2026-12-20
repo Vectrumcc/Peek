@@ -56,6 +56,9 @@ type codexFile struct {
 	foreign map[string]any // user part, parsed
 	mcp     map[string]protocol.MCPEntry
 	proxy   *protocol.AIProxyConfig
+	// dirty is set when load had to drop our proxy because the user now
+	// configures their own; the file must be rewritten to stay valid.
+	dirty bool
 }
 
 // codexTable is the shape of [mcp_servers.<n>] and [model_providers.<n>].
@@ -102,8 +105,22 @@ func (c *codex) load() (*codexFile, error) {
 			BaseURL: strings.TrimSuffix(p.BaseURL, codexProxySuffix),
 			APIKey:  strings.TrimPrefix(p.HTTPHeaders["Authorization"], codexAuthPrefix),
 		}
+		if f.proxyConflict() {
+			// Keeping our block would duplicate model_provider (or the
+			// aihead table) and make the whole file invalid.
+			f.proxy, f.dirty = nil, true
+		}
 	}
 	return f, nil
+}
+
+// proxyConflict reports a user-owned top-level model_provider or
+// [model_providers.aihead].
+func (f *codexFile) proxyConflict() bool {
+	_, topLevel := f.foreign["model_provider"]
+	providers, _ := f.foreign["model_providers"].(map[string]any)
+	_, taken := providers[codexProviderID]
+	return topLevel || taken
 }
 
 func (t codexTable) entry(name string) protocol.MCPEntry {
@@ -157,13 +174,15 @@ func (c *codex) ListMCP() (map[string]protocol.MCPEntry, error) {
 	}
 	out := maps.Clone(f.mcp)
 	for name, v := range f.foreignServers() {
-		t, ok := v.(map[string]any)
-		if !ok {
-			continue
-		}
-		var ct codexTable
-		if b, err := toml.Marshal(t); err == nil && toml.Unmarshal(b, &ct) == nil {
-			out[name] = ct.entry(name)
+		// Lenient: unknown or mistyped fields are skipped, the entry kept.
+		t, _ := v.(map[string]any)
+		switch {
+		case looseString(t["url"]) != "":
+			out[name] = protocol.MCPEntry{Name: name, Type: "http", URL: looseString(t["url"]),
+				Headers: looseStringMap(t["http_headers"])}
+		case looseString(t["command"]) != "":
+			out[name] = protocol.MCPEntry{Name: name, Type: "stdio", Command: looseString(t["command"]),
+				Args: looseStrings(t["args"]), Env: looseStringMap(t["env"])}
 		}
 	}
 	return out, nil
@@ -190,7 +209,7 @@ func (c *codex) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string,
 		f.mcp[e.Name] = e
 		written = append(written, e.Name)
 	}
-	if len(p.remove) > 0 || len(written) > 0 {
+	if f.dirty || len(p.remove) > 0 || len(written) > 0 {
 		if err := c.write(f); err != nil {
 			return nil, err
 		}
@@ -204,15 +223,18 @@ func (c *codex) SetAIProxy(cfg *protocol.AIProxyConfig) error {
 		return err
 	}
 	if cfg == nil {
-		if f.proxy == nil {
+		if f.proxy == nil && !f.dirty {
 			return nil
 		}
 		f.proxy = nil
 		return c.write(f)
 	}
-	_, topLevel := f.foreign["model_provider"]
-	providers, _ := f.foreign["model_providers"].(map[string]any)
-	if _, taken := providers[codexProviderID]; topLevel || taken {
+	if f.proxyConflict() {
+		if f.dirty {
+			if err := c.write(f); err != nil {
+				return err
+			}
+		}
 		return &ConflictError{Names: []string{AIProxyItem}}
 	}
 	if f.proxy != nil && *f.proxy == *cfg {

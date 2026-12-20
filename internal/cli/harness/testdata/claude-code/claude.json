@@ -11,6 +11,11 @@
       "url": "https://hub.example/mcp-old",
       "headers": {"Authorization": "Bearer aih_mcp_old"}
     },
+    "weird": {
+      "command": "weird-bin",
+      "env": {"PORT": 8080, "NESTED": {"x": 1}},
+      "startupTimeout": 5
+    },
     "stale": {
       "type": "stdio",
       "command": "stale-bin",

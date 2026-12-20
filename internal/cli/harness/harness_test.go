@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/johannSo/ai-head/internal/protocol"
 )
@@ -20,11 +21,13 @@ var update = flag.Bool("update", false, "rewrite golden files in testdata")
 // fakeRunner records every exec call instead of running anything.
 type fakeRunner struct {
 	calls [][]string
+	stdin []string         // stdin of each call, "" if none
 	fail  map[string]error // keyed by "<subcommand> <name>", e.g. "add-json aihead"
 }
 
-func (f *fakeRunner) run(_ context.Context, name string, args ...string) ([]byte, error) {
+func (f *fakeRunner) run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, append([]string{name}, args...))
+	f.stdin = append(f.stdin, string(stdin))
 	if f.fail != nil && len(args) >= 5 {
 		if err := f.fail[args[1]+" "+args[4]]; err != nil {
 			return []byte("boom"), err
@@ -56,6 +59,34 @@ func newTestEnv(t *testing.T) *testEnv {
 		Run: te.runner.run,
 	}
 	return te
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeFile writes data to path, creating parent dirs.
+func writeFile(t *testing.T, path string, data []byte, mode os.FileMode) {
+	t.Helper()
+	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must(t, os.WriteFile(path, data, mode))
+}
+
+func fileMode(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	fi, err := os.Stat(path)
+	must(t, err)
+	return fi.Mode().Perm()
+}
+
+func listMCP(t *testing.T, a Adapter) map[string]protocol.MCPEntry {
+	t.Helper()
+	m, err := a.ListMCP()
+	must(t, err)
+	return m
 }
 
 func readFile(t *testing.T, path string) []byte {
@@ -173,7 +204,7 @@ func TestDetect(t *testing.T) {
 		if NewCodex(te.Env).Detect() {
 			t.Fatal("detected before CODEX_HOME exists")
 		}
-		os.MkdirAll(te.vars["CODEX_HOME"], 0o755)
+		must(t, os.MkdirAll(te.vars["CODEX_HOME"], 0o755))
 		if !NewCodex(te.Env).Detect() {
 			t.Fatal("CODEX_HOME dir not detected")
 		}
@@ -249,7 +280,7 @@ func roundTripEntries(t *testing.T, a Adapter, want ...protocol.MCPEntry) {
 func TestWriteFileKeepsModeAndFollowsSymlink(t *testing.T) {
 	dir := t.TempDir()
 	real := filepath.Join(dir, "real.json")
-	os.WriteFile(real, []byte("{}"), 0o640)
+	must(t, os.WriteFile(real, []byte("{}"), 0o640))
 	link := filepath.Join(dir, "link.json")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
@@ -257,15 +288,34 @@ func TestWriteFileKeepsModeAndFollowsSymlink(t *testing.T) {
 	if err := writeConfig(link, []byte(`{"a":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
+	fi, err := os.Lstat(link)
+	must(t, err)
+	if fi.Mode()&os.ModeSymlink == 0 {
 		t.Fatal("symlink was replaced by a regular file")
 	}
-	fi, _ := os.Stat(real)
-	if fi.Mode().Perm() != 0o640 {
-		t.Fatalf("mode = %v, want 0640", fi.Mode().Perm())
+	if m := fileMode(t, real); m != 0o640 {
+		t.Fatalf("mode = %v, want 0640", m)
 	}
 	if got := string(readFile(t, real)); got != `{"a":1}` {
 		t.Fatalf("content = %s", got)
+	}
+}
+
+func TestDefaultFailsWithoutHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	if _, err := Default(); err == nil {
+		t.Fatal("Default must fail when the home dir is unknown")
+	}
+}
+
+func TestTruncateKeepsRunes(t *testing.T) {
+	s := strings.Repeat("a", 299) + "äöü"
+	got := truncate(s, 300)
+	if !utf8.ValidString(got) || got != strings.Repeat("a", 299)+"…" {
+		t.Fatalf("truncate = %q", got)
+	}
+	if truncate("short", 300) != "short" {
+		t.Fatal("short string changed")
 	}
 }
 

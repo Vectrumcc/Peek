@@ -9,7 +9,9 @@
 package harness
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,12 +20,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/johannSo/ai-head/internal/protocol"
 )
 
-// Runner executes an external command and returns its combined output.
-type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
+// Runner executes an external command with stdin (nil = none) and returns
+// its combined output. Secrets go through stdin, never argv.
+type Runner func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error)
 
 // Env is everything an adapter reads from the machine, injectable for tests.
 type Env struct {
@@ -90,32 +94,44 @@ func All(env Env) []Adapter {
 // RunTimeout bounds each harness CLI invocation of the default runner.
 const RunTimeout = 60 * time.Second
 
-// Default builds an Env for the real machine.
-func Default() Env {
+// Default builds an Env for the real machine. It fails if the home
+// directory is unknown rather than guessing one.
+func Default() (Env, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		home = "."
+		return Env{}, fmt.Errorf("locate home directory: %w", err)
 	}
-	return Env{Home: home, Getenv: os.Getenv, LookPath: exec.LookPath, Run: execRunner}
+	return Env{Home: home, Getenv: os.Getenv, LookPath: exec.LookPath, Run: execRunner}, nil
 }
 
-func execRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
+func execRunner(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, RunTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, name, args...)
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		// Never echo the full argv: it may carry secrets (MCP env/headers).
 		what := name
 		if len(args) > 1 {
 			what += " " + args[0] + " " + args[1]
 		}
-		msg := strings.TrimSpace(string(out))
-		if len(msg) > 300 {
-			msg = msg[:300] + "…"
-		}
-		return out, fmt.Errorf("%s: %w: %s", what, err, msg)
+		return out, fmt.Errorf("%s: %w: %s", what, err, truncate(strings.TrimSpace(string(out)), 300))
 	}
 	return out, nil
+}
+
+// truncate shortens s to at most n bytes without splitting a UTF-8 rune.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
 }
 
 func (e Env) getenv(k string) string {
@@ -133,11 +149,11 @@ func (e Env) onPath(bin string) bool {
 	return err == nil
 }
 
-func (e Env) run(name string, args ...string) ([]byte, error) {
+func (e Env) run(stdin []byte, name string, args ...string) ([]byte, error) {
 	if e.Run == nil {
 		return nil, errors.New("no command runner configured")
 	}
-	return e.Run(context.Background(), name, args...)
+	return e.Run(context.Background(), stdin, name, args...)
 }
 
 func dirExists(p string) bool {
@@ -208,6 +224,67 @@ func sameEntry(a, b protocol.MCPEntry) bool {
 		return e
 	}
 	return reflect.DeepEqual(norm(a), norm(b))
+}
+
+// known drops entries whose shape was not understood (empty Type).
+func known(all map[string]protocol.MCPEntry) map[string]protocol.MCPEntry {
+	out := make(map[string]protocol.MCPEntry, len(all))
+	for n, e := range all {
+		if e.Type != "" {
+			out[n] = e
+		}
+	}
+	return out
+}
+
+// looseObject decodes raw as a JSON object; ok is false if it is not one.
+func looseObject(raw []byte) (m map[string]any, ok bool) {
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return nil, false
+	}
+	return m, true
+}
+
+// looseString returns strings as-is and other scalars formatted; "" for
+// anything else.
+func looseString(v any) string {
+	switch v := v.(type) {
+	case string:
+		return v
+	case bool, float64, int64, int, uint64:
+		return fmt.Sprint(v)
+	}
+	return ""
+}
+
+// looseStrings accepts a list of scalars or a single string.
+func looseStrings(v any) []string {
+	switch v := v.(type) {
+	case string:
+		return []string{v}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, x := range v {
+			out = append(out, looseString(x))
+		}
+		return out
+	}
+	return nil
+}
+
+// looseStringMap keeps the scalar values of an object, formatted.
+func looseStringMap(v any) map[string]string {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, x := range m {
+		if s := looseString(x); s != "" || x == "" {
+			out[k] = s
+		}
+	}
+	return out
 }
 
 func checkType(e protocol.MCPEntry) error {

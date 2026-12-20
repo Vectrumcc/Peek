@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      // v2 remote with an OAuth object: valid, but not our shape
+      "aihead": {
+        "type": "remote",
+        "url": "https://user.example/mcp",
+        "oauth": {"clientId": "abc", "scope": "tools"}
+      },
+      "odd": {
+        "type": "local",
+        "command": "single-string-command",
+        "environment": {"PORT": 8080}
+      },
+      "future": {"type": "websocket", "url": "wss://x.example"}
+    }
+  }
+}
