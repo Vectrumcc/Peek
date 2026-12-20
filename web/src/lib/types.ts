@@ -117,6 +117,40 @@ export interface AssignmentBody {
   pinHash?: string
 }
 
+export type SkillSource = 'upload' | 'inline' | 'git'
+
+export interface Skill {
+  id: string
+  name: string
+  description: string
+  sourceType: SkillSource
+  gitUrl: string
+  gitRef: string
+  gitSubpath: string
+  currentHash: string
+  lastCheckedAt: number
+  lastError: string
+  updatedAt: number
+  usedOn: number
+}
+
+export interface SkillFileInfo {
+  path: string
+  size: number
+  mode: number
+}
+
+export interface GitSkillFound {
+  path: string
+  name: string
+  description: string
+}
+
+export interface GitImportResult {
+  created: Skill[] | null
+  skipped: { path: string; reason: string }[] | null
+}
+
 export interface SkillVersion {
   hash: string
   size: number

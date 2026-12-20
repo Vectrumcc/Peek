@@ -6,6 +6,8 @@ import DevicesListPage from '@/pages/devices/list'
 import LoginPage from '@/pages/login'
 import NotFoundPage from '@/pages/not-found'
 import { PlaceholderPage } from '@/pages/placeholder'
+import SkillDetailPage from '@/pages/skills/detail'
+import SkillsListPage from '@/pages/skills/list'
 import SetupPage from '@/pages/setup'
 
 function DeviceRedirect() {
@@ -39,7 +41,8 @@ export const router = createBrowserRouter([
           { path: '/', element: ph('Dashboard', 'Fleet health and recent activity.') },
           { path: '/devices', element: <DevicesListPage /> },
           { path: '/devices/:id', element: <DeviceDetailPage /> },
-          { path: '/skills', element: ph('Skills', 'Agent Skills distributed to your devices.') },
+          { path: '/skills', element: <SkillsListPage /> },
+          { path: '/skills/:id', element: <SkillDetailPage /> },
           { path: '/mcp', element: ph('MCP Servers', 'Upstream servers exposed locally or through the gateway.') },
           { path: '/clients', element: ph('Clients', 'Tokens for tools that connect to the gateway.') },
           { path: '/profiles', element: ph('Profiles', 'Reusable sets of skills and MCP servers.') },
