@@ -29,6 +29,7 @@ type fakeOAuth struct {
 
 	mu            sync.Mutex
 	noDCR         bool
+	revocationURL string // overrides the advertised revocation_endpoint
 	failRefresh   bool
 	registers     int
 	refreshes     int
@@ -74,6 +75,9 @@ func newFakeOAuth(t *testing.T) *fakeOAuth {
 			"token_endpoint_auth_methods_supported": []string{"none", "client_secret_post"}}
 		if !f.noDCR {
 			meta["registration_endpoint"] = f.base + "/register"
+		}
+		if f.revocationURL != "" {
+			meta["revocation_endpoint"] = f.revocationURL
 		}
 		writeJSON(w, 200, meta)
 	})
@@ -663,5 +667,38 @@ func TestAuthNoneSendsNoHeaders(t *testing.T) {
 	defer cancel()
 	if _, err := e.s.MCP.Refresh(ctx, s.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A revocation_endpoint from remote metadata that is plain http on a
+// non-loopback host or a non-public literal IP is never called: tokens are
+// not posted to internal hosts. Disconnect still clears the token.
+func TestOAuthUnsafeRevocationEndpointNotCalled(t *testing.T) {
+	for _, rev := range []string{"http://10.0.0.5/revoke", "https://169.254.169.254/revoke", "http://revoke.example.test/revoke"} {
+		t.Run(rev, func(t *testing.T) {
+			f := newFakeOAuth(t)
+			f.revocationURL = rev
+			e := newEnv(t)
+			id := e.oauthServer(f, "linear", nil)
+			e.connect(id)
+			var stored string
+			e.s.DB.SQL.QueryRow(`SELECT COALESCE(revocation_endpoint,'') FROM mcp_oauth WHERE server_id=?`, id).Scan(&stored)
+			if stored != "" {
+				t.Fatalf("stored revocation_endpoint = %q", stored)
+			}
+			// Even a stored unsafe endpoint (older row) is not called.
+			e.exec(`UPDATE mcp_oauth SET revocation_endpoint=? WHERE server_id=?`, rev, id)
+			start := time.Now()
+			e.json("DELETE", "/api/mcp/servers/"+id+"/oauth", "", 200, nil)
+			if el := time.Since(start); el > time.Second {
+				t.Fatalf("disconnect took %s (endpoint dialled?)", el)
+			}
+			if e.tokenEnc(id) != "" {
+				t.Fatal("token kept")
+			}
+			if n := len(f.revoked); n != 0 {
+				t.Fatalf("revoked = %v", f.revoked)
+			}
+		})
 	}
 }

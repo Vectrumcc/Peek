@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -31,14 +34,88 @@ var (
 // valid; only the owner can fix it (Connect on the MCP server page).
 var ErrNeedsReauth = errors.New("OAuth sign-in needed: connect this server again on its MCP server page")
 
-// discoveryClient is used for metadata and registration requests. Its nil
-// Transport lets oauthex apply its own SSRF and redirect protections.
-func discoveryClient() *http.Client { return &http.Client{Timeout: OAuthDiscoveryTimeout} }
+// Endpoints come from metadata a remote server controls, so every OAuth
+// request (discovery, registration, token, revocation) dials through
+// publicTransport: like oauthex's discovery transport it refuses private,
+// link-local, CGNAT, multicast and unspecified addresses (loopback stays
+// allowed, as in oauthex, for local development) at dial time, so a
+// hostname resolving to an internal address is refused too.
+var publicTransport = sync.OnceValue(func() http.RoundTripper {
+	base := http.DefaultTransport.(*http.Transport)
+	if proxyConfigured(base) {
+		return base // the dial goes to the proxy; it decides
+	}
+	t := base.Clone()
+	t.DialContext = (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(_, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				host = address
+			}
+			ip, err := netip.ParseAddr(host)
+			if err != nil {
+				return fmt.Errorf("refusing non-IP dial address %q", host)
+			}
+			return checkPublicIP(ip)
+		},
+	}).DialContext
+	return t
+})
+
+func proxyConfigured(t *http.Transport) bool {
+	if t.Proxy == nil {
+		return false
+	}
+	req, err := http.NewRequest(http.MethodGet, "https://proxy-check.invalid", nil)
+	if err != nil {
+		return false
+	}
+	u, err := t.Proxy(req)
+	return err == nil && u != nil
+}
+
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// checkPublicIP refuses addresses an OAuth request must not reach: private
+// (RFC 1918 / ULA), link-local (incl. cloud metadata 169.254.169.254),
+// CGNAT, multicast, unspecified. Loopback is allowed.
+func checkPublicIP(ip netip.Addr) error {
+	ip = ip.Unmap()
+	if !ip.IsValid() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() || cgnat.Contains(ip) {
+		return fmt.Errorf("refusing OAuth request to non-public address %s", ip)
+	}
+	return nil
+}
+
+// safeEndpoint reports whether an endpoint from remote metadata may be
+// called: https or loopback, and no literal non-public IP.
+func safeEndpoint(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := u.Hostname()
+	ip, ipErr := netip.ParseAddr(host)
+	loopback := strings.EqualFold(host, "localhost") || ipErr == nil && ip.IsLoopback()
+	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+		return false
+	}
+	return ipErr != nil || checkPublicIP(ip) == nil
+}
+
+// discoveryClient is used for metadata and registration requests. oauthex
+// keeps its own redirect checks (CheckRedirect is unset).
+func discoveryClient() *http.Client {
+	return &http.Client{Timeout: OAuthDiscoveryTimeout, Transport: publicTransport()}
+}
 
 // tokenClient talks to token and revocation endpoints; never follows a
 // redirect to another host (the request carries the client secret/tokens).
 func tokenClient(timeout time.Duration) *http.Client {
-	return &http.Client{Timeout: timeout, CheckRedirect: httpx.SameHostRedirect}
+	return &http.Client{Timeout: timeout, Transport: publicTransport(), CheckRedirect: httpx.SameHostRedirect}
 }
 
 // discovered is what the hub learned about a server's authorization setup.
@@ -74,6 +151,18 @@ func discover(ctx context.Context, serverURL string) (*discovered, error) {
 	}
 	if asm.AuthorizationEndpoint == "" || asm.TokenEndpoint == "" {
 		return nil, fmt.Errorf("authorization server %s metadata lacks endpoints", asm.Issuer)
+	}
+	for _, e := range []struct{ name, url string }{
+		{"token_endpoint", asm.TokenEndpoint}, {"registration_endpoint", asm.RegistrationEndpoint},
+	} {
+		if e.url != "" && !safeEndpoint(e.url) {
+			return nil, fmt.Errorf("authorization server %s: %s %q is not https or points at a non-public address",
+				asm.Issuer, e.name, e.url)
+		}
+	}
+	// Revocation is best effort: an unsafe endpoint is simply not used.
+	if !safeEndpoint(asm.RevocationEndpoint) {
+		asm.RevocationEndpoint = ""
 	}
 	d := &discovered{resource: prm.Resource, asm: asm}
 	if d.scopes = challengeScopes(challenges); len(d.scopes) == 0 {
@@ -199,7 +288,7 @@ func issuersEqual(a, b string) bool { return strings.TrimRight(a, "/") == string
 // revoke revokes the token at the RFC 7009 endpoint (refresh token first),
 // best effort.
 func revoke(ctx context.Context, st *oauthState) {
-	if st.RevocationEndpoint == "" || st.Token == nil {
+	if st.RevocationEndpoint == "" || st.Token == nil || !safeEndpoint(st.RevocationEndpoint) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, OAuthRevokeTimeout)
