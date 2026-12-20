@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/johannSo/ai-head/internal/protocol"
 )
@@ -25,7 +26,13 @@ var openCodeProxyProviders = []string{"anthropic", "openai"}
 
 func (o *openCode) ID() protocol.Harness { return protocol.OpenCode }
 
-func (o *openCode) dir() string { return filepath.Join(o.env.Home, ".config", "opencode") }
+// dir is $XDG_CONFIG_HOME/opencode, else ~/.config/opencode.
+func (o *openCode) dir() string {
+	if x := o.env.getenv("XDG_CONFIG_HOME"); x != "" {
+		return filepath.Join(x, "opencode")
+	}
+	return filepath.Join(o.env.Home, ".config", "opencode")
+}
 
 func (o *openCode) Detect() bool { return o.env.onPath("opencode") || dirExists(o.dir()) }
 
@@ -245,4 +252,29 @@ func (o *openCode) SetAIProxy(cfg *protocol.AIProxyConfig) error {
 		return nil
 	}
 	return writeConfig(path, ensureNewline(doc.bytes()), 0o600, cfg != nil)
+}
+
+func (o *openCode) CurrentAIProxy() (*protocol.AIProxyConfig, error) {
+	doc, _, err := o.load()
+	if err != nil {
+		return nil, err
+	}
+	var cur *protocol.AIProxyConfig
+	for _, p := range openCodeProxyProviders {
+		key := doc.getString("providers", p, "settings", "apiKey")
+		base := strings.TrimSuffix(doc.getString("providers", p, "settings", "baseURL"), "/v1")
+		if !isOurKey(key) {
+			return nil, nil
+		}
+		next := &protocol.AIProxyConfig{BaseURL: base, APIKey: key}
+		if cur != nil && *cur != *next {
+			return nil, nil // providers disagree: report as out of date
+		}
+		cur = next
+	}
+	return cur, nil
+}
+
+func (o *openCode) SecureFiles(mcp []protocol.MCPEntry, aiProxy bool) error {
+	return tightenIf(anySecret(mcp) || aiProxy, o.configFile())
 }

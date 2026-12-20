@@ -21,8 +21,11 @@ func newLogoutCmd(d Deps) *cobra.Command {
 				fmt.Fprintln(out, "Not logged in; nothing to do.")
 				return nil
 			}
-			if err != nil {
-				return err
+			corrupt := err != nil
+			if corrupt {
+				// A damaged config must not trap the user in a logged-in
+				// state: stop the daemon, clean up and remove the file.
+				fmt.Fprintf(c.ErrOrStderr(), "Warning: %v; removing it anyway.\n", err)
 			}
 			pre := d.PreLogout
 			if pre == nil {
@@ -35,6 +38,10 @@ func newLogoutCmd(d Deps) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(out, "Removed %s\n", config.Path())
+			if corrupt {
+				fmt.Fprintln(out, "Logged out. The device remains listed in the hub until you delete it there.")
+				return nil
+			}
 			fmt.Fprintf(out, "Logged out of %s. The device remains listed in the hub until you delete it there.\n", cfg.Server)
 			return nil
 		},

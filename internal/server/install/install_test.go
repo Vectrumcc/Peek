@@ -1,6 +1,7 @@
 package install_test
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing/fstest"
 
 	"github.com/johannSo/ai-head/internal/server"
+	"github.com/johannSo/ai-head/internal/server/install"
 )
 
 func newServer(t *testing.T, binDir string) *httptest.Server {
@@ -110,5 +112,138 @@ func TestDownloadMissing404(t *testing.T) {
 	ts := newServer(t, filepath.Join(t.TempDir(), "nope"))
 	if r, _ := get(t, ts.URL+"/dl/aihead-linux-arm64", nil); r.StatusCode != 404 {
 		t.Fatalf("got %d", r.StatusCode)
+	}
+}
+
+// runInstaller renders the script for hub and runs it under sh with stub
+// curl and uname first on PATH and a temp HOME, so nothing touches the
+// machine. machine is what the stub `uname -m` prints.
+func runInstaller(t *testing.T, hub, machine string, home string, args ...string) (out string, curlLog string, err error) {
+	t.Helper()
+	script, serr := install.Script(hub)
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	root := t.TempDir()
+	stubs := filepath.Join(root, "stubs")
+	if err := os.MkdirAll(stubs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	curlLogPath := filepath.Join(root, "curl.log")
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("uname", "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo \"$STUB_MACHINE\" ;; *) echo Linux ;; esac\n")
+	// curl: log the arguments, write a fake aihead binary to the -o target.
+	write("curl", `#!/bin/sh
+echo "$*" >> "$STUB_CURL_LOG"
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    printf '#!/bin/sh\necho "aihead-new $*" > "$HOME/ran"\n' > "$2"
+    exit 0
+  fi
+  shift
+done
+exit 1
+`)
+	scriptPath := filepath.Join(root, "install.sh")
+	if err := os.WriteFile(scriptPath, script, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", append([]string{scriptPath}, args...)...)
+	cmd.Env = []string{
+		"PATH=" + stubs + ":/usr/bin:/bin",
+		"HOME=" + home,
+		"STUB_MACHINE=" + machine,
+		"STUB_CURL_LOG=" + curlLogPath,
+	}
+	b, runErr := cmd.CombinedOutput()
+	log, _ := os.ReadFile(curlLogPath)
+	return string(b), string(log), runErr
+}
+
+func TestInstallScriptRuns(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	const hub = "https://hub.example"
+	for _, tc := range []struct{ machine, arch string }{
+		{"x86_64", "amd64"}, {"amd64", "amd64"}, {"aarch64", "arm64"}, {"arm64", "arm64"},
+	} {
+		t.Run(tc.machine, func(t *testing.T) {
+			home := t.TempDir()
+			out, log, err := runInstaller(t, hub, tc.machine, home)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if !strings.Contains(log, hub+"/dl/aihead-linux-"+tc.arch) {
+				t.Errorf("curl log = %q, want download of %s", log, tc.arch)
+			}
+			bin := filepath.Join(home, ".local", "bin", "aihead")
+			st, err := os.Stat(bin)
+			if err != nil || st.Mode().Perm()&0o100 == 0 {
+				t.Fatalf("binary missing or not executable: %v", err)
+			}
+			if !strings.Contains(out, "Installed "+bin) {
+				t.Errorf("output = %s", out)
+			}
+		})
+	}
+}
+
+func TestInstallScriptUnsupportedArch(t *testing.T) {
+	home := t.TempDir()
+	out, log, err := runInstaller(t, "https://hub.example", "riscv64", home)
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() == 0 {
+		t.Fatalf("want non-zero exit, got %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "unsupported architecture: riscv64") {
+		t.Errorf("output = %s", out)
+	}
+	if log != "" {
+		t.Errorf("downloaded despite unsupported arch: %s", log)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local")); err == nil {
+		t.Error("created the install dir before checking the architecture")
+	}
+}
+
+func TestInstallScriptLoginPassthrough(t *testing.T) {
+	home := t.TempDir()
+	out, _, err := runInstaller(t, "https://hub.example", "x86_64", home, "--login", "--name", "my box", "--no-daemon")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b, rerr := os.ReadFile(filepath.Join(home, "ran"))
+	if rerr != nil {
+		t.Fatalf("installed binary was not run: %v\n%s", rerr, out)
+	}
+	if got, want := strings.TrimSpace(string(b)), "aihead-new login --server https://hub.example --name my box --no-daemon"; got != want {
+		t.Errorf("login invocation = %q, want %q", got, want)
+	}
+}
+
+func TestInstallScriptReplacesExistingBinary(t *testing.T) {
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local", "bin", "aihead")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho old\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := runInstaller(t, "https://hub.example", "aarch64", home); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(bin)
+	if !strings.Contains(string(b), "aihead-new") || strings.Contains(string(b), "old") {
+		t.Errorf("binary not replaced:\n%s", b)
+	}
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(bin), ".aihead.*"))
+	if len(left) != 0 {
+		t.Errorf("temp files left behind: %v", left)
 	}
 }

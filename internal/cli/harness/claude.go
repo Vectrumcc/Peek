@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -202,4 +203,24 @@ func ensureNewline(b []byte) []byte {
 		return append(b, '\n')
 	}
 	return b
+}
+
+func (c *claude) CurrentAIProxy() (*protocol.AIProxyConfig, error) {
+	data, _, _, err := readConfig(c.settingsFile())
+	if err != nil {
+		return nil, err
+	}
+	doc, err := parseJSONDoc(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", c.settingsFile(), err)
+	}
+	token := doc.getString("env", "ANTHROPIC_AUTH_TOKEN")
+	if !isOurKey(token) {
+		return nil, nil
+	}
+	return &protocol.AIProxyConfig{BaseURL: doc.getString("env", "ANTHROPIC_BASE_URL"), APIKey: token}, nil
+}
+
+func (c *claude) SecureFiles(mcp []protocol.MCPEntry, aiProxy bool) error {
+	return errors.Join(tightenIf(anySecret(mcp), c.stateFile()), tightenIf(aiProxy, c.settingsFile()))
 }

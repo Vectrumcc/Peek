@@ -247,3 +247,32 @@ func TestLoginOtherServerDoesNotSendPreviousToken(t *testing.T) {
 		t.Fatalf("out = %s", out.String())
 	}
 }
+
+func TestPollRetriesOn429(t *testing.T) {
+	isolate(t)
+	var n atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/device/code", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(protocol.DeviceCodeResponse{DeviceCode: "dc", UserCode: "U", Interval: 1, ExpiresIn: 30})
+	})
+	mux.HandleFunc("POST /api/device/token", func(w http.ResponseWriter, r *http.Request) {
+		switch n.Add(1) {
+		case 1, 2:
+			w.WriteHeader(http.StatusTooManyRequests)
+			json.NewEncoder(w).Encode(map[string]string{"error": "too many requests"})
+		case 3:
+			json.NewEncoder(w).Encode(protocol.DeviceTokenResponse{Status: "slow_down"})
+		default:
+			json.NewEncoder(w).Encode(protocol.DeviceTokenResponse{Status: "approved", Token: "t", DeviceID: "d", DeviceName: "n"})
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	err := Run(context.Background(), Options{Server: srv.URL}, Deps{PollEvery: 2 * time.Millisecond, SlowDownStep: 2 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Load() != 4 {
+		t.Fatalf("polls = %d, want 4", n.Load())
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -43,6 +44,9 @@ type Deps struct {
 	Hostname    func() (string, error)
 	// PollEvery overrides the server-provided poll interval when non-zero.
 	PollEvery time.Duration
+	// SlowDownStep is added to the poll interval on every 429 or
+	// slow_down answer (RFC 8628); default 5s.
+	SlowDownStep time.Duration
 }
 
 const maxPollFailures = 5
@@ -112,6 +116,9 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
+	if d.SlowDownStep <= 0 {
+		d.SlowDownStep = 5 * time.Second
+	}
 	parent := ctx
 	failures := 0
 	if code.ExpiresIn > 0 {
@@ -139,6 +146,11 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 				continue // handled by the select above
 			}
 			var he *hubclient.HTTPError
+			if errors.As(err, &he) && (he.Status == http.StatusTooManyRequests || he.Message == "slow_down") {
+				// Rate limited: back off and keep waiting, never abort.
+				interval += d.SlowDownStep
+				continue
+			}
 			if failures++; failures >= maxPollFailures || errors.As(err, &he) && he.Status >= 400 && he.Status < 500 {
 				return fmt.Errorf("poll for approval: %w", err)
 			}
@@ -147,6 +159,8 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 		failures = 0
 		switch resp.Status {
 		case "pending":
+		case "slow_down":
+			interval += d.SlowDownStep
 		case "approved":
 			cfg := config.Config{
 				Server: server, Token: resp.Token, DeviceID: resp.DeviceID,

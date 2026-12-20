@@ -239,3 +239,32 @@ func TestCodexRejectsBrokenFiles(t *testing.T) {
 		t.Fatal("file modified although the result was invalid")
 	}
 }
+
+// TestCodexGoldenFullConfig pins the exact TOML written for an HTTP and a
+// stdio MCP server plus the model_provider block, the shape verified against
+// Codex CLI 0.179.0 (see the comment at the top of codex.go).
+func TestCodexGoldenFullConfig(t *testing.T) {
+	_, a, path, _ := codexSetup(t, "")
+	_, err := a.ApplyMCP([]protocol.MCPEntry{
+		{Name: "aihead", Type: "http", URL: "https://hub.example/mcp",
+			Headers: map[string]string{"Authorization": "Bearer aih_mcp_abc"}},
+		{Name: "files", Type: "stdio", Command: "npx", Args: []string{"-y", "@mcp/files"},
+			Env: map[string]string{"TOKEN": "t"}},
+	}, nil)
+	must(t, err)
+	must(t, a.SetAIProxy(&protocol.AIProxyConfig{BaseURL: "https://hub.example", APIKey: "aih_key_abc"}))
+	got := readFile(t, path)
+	golden(t, "codex/full_0179.toml", got)
+
+	// Invariants Codex needs: model_provider is top-level, before any table.
+	doc := mustTOML(t, got)
+	if doc["model_provider"] != "aihead" {
+		t.Errorf("model_provider = %v, want top-level \"aihead\"", doc["model_provider"])
+	}
+	if i, j := strings.Index(string(got), "model_provider ="), strings.Index(string(got), "["); i < 0 || j < 0 || i > j {
+		t.Errorf("model_provider must precede the first table")
+	}
+	if fileMode(t, path) != 0o600 {
+		t.Errorf("mode = %v", fileMode(t, path))
+	}
+}

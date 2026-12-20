@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -75,6 +76,14 @@ type Adapter interface {
 	AIProxyFiles() []string
 	// ListMCP returns all current MCP entries, ours and foreign.
 	ListMCP() (map[string]protocol.MCPEntry, error)
+	// CurrentAIProxy returns the AI-proxy settings we (an aih_key_ token)
+	// have in the harness config, or nil if there are none, they are the
+	// user's own, or they are inconsistent.
+	CurrentAIProxy() (*protocol.AIProxyConfig, error)
+	// SecureFiles drops group/other permissions from the config files that
+	// hold a secret we manage: MCP entries in mcp with env or headers, and
+	// the AI-proxy key when aiProxy is set. Contents are never changed.
+	SecureFiles(mcp []protocol.MCPEntry, aiProxy bool) error
 }
 
 // AIProxyItem is the conflict name SetAIProxy reports.
@@ -164,6 +173,41 @@ func (e Env) run(stdin []byte, name string, args ...string) ([]byte, error) {
 		return nil, errors.New("no command runner configured")
 	}
 	return e.Run(context.Background(), stdin, name, args...)
+}
+
+// tighten drops group/other permissions of an existing file (symlinks are
+// followed). A missing file is fine.
+func tighten(path string) error {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	st, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if mode := st.Mode().Perm(); mode&0o077 != 0 {
+		return os.Chmod(path, mode&^0o077)
+	}
+	return nil
+}
+
+// tightenIf tightens files when cond holds.
+func tightenIf(cond bool, files ...string) error {
+	if !cond {
+		return nil
+	}
+	var errs []error
+	for _, f := range files {
+		errs = append(errs, tighten(f))
+	}
+	return errors.Join(errs...)
+}
+
+func anySecret(entries []protocol.MCPEntry) bool {
+	return slices.ContainsFunc(entries, hasSecret)
 }
 
 func dirExists(p string) bool {

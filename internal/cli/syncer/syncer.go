@@ -80,16 +80,27 @@ const (
 // nothing is written or reported.
 func Run(ctx context.Context, c Client, adapters []harness.Adapter, opts Options) (protocol.SyncReport, error) {
 	opts.defaults()
+	// Fetch first: an unreachable hub must not leave a lock file (or any
+	// other trace) behind. The state is a snapshot either way; a run that
+	// waits for the lock applies a state that may be a moment old, and the
+	// next sync catches up.
+	state, err := c.State(ctx)
+	if err != nil {
+		return protocol.SyncReport{}, fmt.Errorf("fetch desired state: %w", err)
+	}
 	if !opts.DryRun {
-		unlock, err := lock(ctx, opts.DataDir, opts.LockTimeout)
+		unlock, waited, err := acquire(ctx, opts.DataDir, opts.LockTimeout)
 		if err != nil {
 			return protocol.SyncReport{}, err
 		}
 		defer unlock()
-	}
-	state, err := c.State(ctx)
-	if err != nil {
-		return protocol.SyncReport{}, fmt.Errorf("fetch desired state: %w", err)
+		if waited {
+			// Another run applied a newer state while we queued; ours may
+			// be stale and must not roll it back.
+			if state, err = c.State(ctx); err != nil {
+				return protocol.SyncReport{}, fmt.Errorf("fetch desired state: %w", err)
+			}
+		}
 	}
 	m, err := manifest.Load(opts.DataDir)
 	if err != nil {
@@ -200,6 +211,26 @@ func (r *runner) apply(adapters []harness.Adapter, desired map[protocol.Harness]
 		r.syncSkills(a, hs.Skills, provided)
 		r.syncMCP(a, hs.MCP, isDetected)
 		r.syncAIProxy(a, hs.AIProxy)
+		r.secure(a, hs.MCP)
+	}
+}
+
+// secure tightens the permissions of config files holding secrets we
+// manage, on every sync, so a file the user (or another tool) made
+// world-readable is fixed even when its content is already up to date.
+func (r *runner) secure(a harness.Adapter, desired []protocol.MCPEntry) {
+	if r.opts.DryRun {
+		return
+	}
+	id := a.ID()
+	var ours []protocol.MCPEntry
+	for _, e := range desired {
+		if slices.Contains(r.m.MCP[id], e.Name) {
+			ours = append(ours, e)
+		}
+	}
+	if err := a.SecureFiles(ours, r.m.AIProxy[id]); err != nil {
+		r.add(id, KindMCP, "config-permissions", ActionError, err.Error())
 	}
 }
 
@@ -508,13 +539,20 @@ func (r *runner) syncAIProxy(a harness.Adapter, cfg *protocol.AIProxyConfig) {
 		return
 	}
 	if r.opts.DryRun {
-		// The current settings are not readable through the adapter, so a
-		// rotated key shows up as unchanged here.
 		switch {
 		case cfg == nil:
 			r.add(id, KindAIProxy, name, ActionRemoved, "")
 		case managed:
-			r.add(id, KindAIProxy, name, ActionUnchanged, "")
+			// A rotated key (or moved hub) differs from what is on disk.
+			cur, err := a.CurrentAIProxy()
+			switch {
+			case err != nil:
+				r.add(id, KindAIProxy, name, ActionError, err.Error())
+			case cur == nil || *cur != *cfg:
+				r.add(id, KindAIProxy, name, ActionUpdated, "")
+			default:
+				r.add(id, KindAIProxy, name, ActionUnchanged, "")
+			}
 		default:
 			r.add(id, KindAIProxy, name, ActionInstalled, "")
 		}

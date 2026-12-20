@@ -101,8 +101,9 @@ func collectSkills(a harness.Adapter, m *manifest.Manifest, seen map[string]prot
 	}
 }
 
-// packDir archives a skill directory (regular files only; symlinks and
-// special files are skipped), enforcing the shared size limits.
+// packDir archives a skill directory, enforcing the shared size limits.
+// Regular files and symlinks that resolve to regular files are included;
+// symlinked directories and special files are skipped.
 func packDir(root string) ([]byte, error) {
 	// The skills dir entry may itself be a symlink (WalkDir would not enter it).
 	resolved, err := filepath.EvalSymlinks(root)

@@ -994,3 +994,95 @@ func TestFailedWriteNeverAdoptsForeignEntry(t *testing.T) {
 		t.Error("user's entry overwritten")
 	}
 }
+
+func TestDryRunReportsRotatedAIProxyKeyAsUpdate(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	all := []protocol.Harness{protocol.ClaudeCode, protocol.Codex, protocol.OpenCode}
+	state := func(p *protocol.AIProxyConfig) map[protocol.Harness]protocol.HarnessState {
+		m := map[protocol.Harness]protocol.HarnessState{}
+		for _, id := range all {
+			m[id] = protocol.HarnessState{AIProxy: p}
+		}
+		return m
+	}
+	h.setState(state(proxy))
+	te.sync(t, h)
+
+	o := te.opts()
+	o.DryRun = true
+	rep, err := Run(context.Background(), h.client(), te.adapters, o)
+	must(t, err)
+	for _, id := range all {
+		if r := result(t, rep, id, "aiproxy", "aiproxy"); r.Action != "unchanged" {
+			t.Errorf("%s before rotation: %+v", id, r)
+		}
+	}
+
+	rotated := *proxy
+	rotated.APIKey = "aih_key_rotated"
+	h.setState(state(&rotated))
+	before := snapshot(t, te.home)
+	rep, err = Run(context.Background(), h.client(), te.adapters, o)
+	must(t, err)
+	for _, id := range all {
+		if r := result(t, rep, id, "aiproxy", "aiproxy"); r.Action != "updated" {
+			t.Errorf("%s after rotation: %+v", id, r)
+		}
+	}
+	sameTree(t, before, snapshot(t, te.home))
+}
+
+func TestHubUnreachableCreatesNoLock(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	h.srv.Close()
+	if _, err := Run(context.Background(), h.client(), te.adapters, te.opts()); err == nil {
+		t.Fatal("want error")
+	}
+	if exists(filepath.Join(te.data, "sync.lock")) || exists(te.data) {
+		t.Error("data dir or lock created although the hub was unreachable")
+	}
+}
+
+func TestSyncTightensSecretConfigModes(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	h.setState(map[protocol.Harness]protocol.HarnessState{
+		protocol.ClaudeCode: {MCP: []protocol.MCPEntry{gateway}, AIProxy: proxy},
+		protocol.Codex:      {MCP: []protocol.MCPEntry{gateway}, AIProxy: proxy},
+		protocol.OpenCode:   {MCP: []protocol.MCPEntry{gateway}, AIProxy: proxy},
+	})
+	te.sync(t, h)
+	files := map[string][]string{
+		"claude-code": {filepath.Join(te.home, ".claude", "settings.json"), filepath.Join(te.home, ".claude.json")},
+		"codex":       {filepath.Join(te.home, ".codex", "config.toml")},
+		"opencode":    {filepath.Join(te.home, ".config", "opencode", "opencode.json")},
+	}
+	for id, fs := range files {
+		for _, f := range fs {
+			must(t, os.Chmod(f, 0o644))
+			_ = id
+		}
+	}
+	before := snapshot(t, te.home)
+	rep := te.sync(t, h) // nothing changed in content
+	for _, r := range rep.Results {
+		if r.Action != "unchanged" {
+			t.Errorf("content changed: %+v", r)
+		}
+	}
+	for id, fs := range files {
+		for _, f := range fs {
+			if st, err := os.Stat(f); err != nil || st.Mode().Perm() != 0o600 {
+				t.Errorf("%s: %s mode = %v (%v), want 0600", id, f, st.Mode().Perm(), err)
+			}
+		}
+	}
+	// Only modes changed: contents are as before.
+	after := snapshot(t, te.home)
+	for p, c := range before {
+		if strings.HasSuffix(p, ".json") || strings.HasSuffix(p, ".toml") {
+			if after[p] != c {
+				t.Errorf("%s content changed", p)
+			}
+		}
+	}
+}

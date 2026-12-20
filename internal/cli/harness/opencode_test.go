@@ -2,7 +2,9 @@ package harness
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tailscale/hujson"
@@ -199,5 +201,38 @@ func TestOpenCodeUndecodableEntriesAreForeign(t *testing.T) {
 	}
 	if _, ok := cur["future"]; ok {
 		t.Fatal("unknown type must not be listed for import")
+	}
+}
+
+func TestOpenCodeHonoursXDGConfigHome(t *testing.T) {
+	te := newTestEnv(t)
+	xdg := filepath.Join(t.TempDir(), "xdg")
+	te.vars["XDG_CONFIG_HOME"] = xdg
+	a := NewOpenCode(te.Env)
+
+	if a.Detect() {
+		t.Fatal("detected before the XDG dir exists")
+	}
+	if got, want := a.SkillsDir(), filepath.Join(xdg, "opencode", "skills"); got != want {
+		t.Errorf("SkillsDir = %s, want %s", got, want)
+	}
+	if _, err := a.ApplyMCP([]protocol.MCPEntry{{Name: "files", Type: "stdio", Command: "srv"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(xdg, "opencode", "opencode.json")
+	if !strings.Contains(string(readFile(t, cfg)), `"files"`) {
+		t.Errorf("entry not written to %s", cfg)
+	}
+	if _, err := os.Stat(filepath.Join(te.Home, ".config", "opencode")); err == nil {
+		t.Error("wrote under ~/.config despite XDG_CONFIG_HOME")
+	}
+	if !a.Detect() {
+		t.Error("not detected after the XDG dir exists")
+	}
+
+	// Without XDG_CONFIG_HOME the default applies.
+	delete(te.vars, "XDG_CONFIG_HOME")
+	if got, want := NewOpenCode(te.Env).SkillsDir(), filepath.Join(te.Home, ".config", "opencode", "skills"); got != want {
+		t.Errorf("default SkillsDir = %s, want %s", got, want)
 	}
 }

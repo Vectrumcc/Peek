@@ -1,3 +1,18 @@
+// Verified against the real Codex CLI 0.179.0 (@openai/codex, 2026-12-20) with
+// CODEX_HOME and HOME in a temp dir: `codex mcp list`, `codex mcp get <name>`
+// and `codex features list` load the file we write, listing both MCP servers
+// with their headers/env; a wrong wire_api or an unknown model_provider makes
+// the same commands fail, so the model_provider block is really read. Facts
+// that shaped the output:
+//   - model_provider must be a top-level key before any table; after a table
+//     it silently becomes a key of that table. Hence the separate top block.
+//   - wire_api = "responses" is the only accepted value ("chat" is rejected).
+//   - the provider key goes in http_headers (static Authorization header);
+//     env_key / experimental_bearer_token would need the secret in the
+//     environment or are marked experimental. Unknown keys are ignored, not
+//     rejected, so a clean load alone does not prove a key is understood.
+// TestCodexGoldenFullConfig pins the exact bytes.
+
 package harness
 
 import (
@@ -392,4 +407,19 @@ func tomlInline(m map[string]string) string {
 		parts = append(parts, tomlKey(k)+" = "+tomlString(m[k]))
 	}
 	return "{ " + strings.Join(parts, ", ") + " }"
+}
+
+func (c *codex) CurrentAIProxy() (*protocol.AIProxyConfig, error) {
+	f, err := c.load()
+	if err != nil {
+		return nil, err
+	}
+	if f.proxy == nil || !isOurKey(f.proxy.APIKey) {
+		return nil, nil
+	}
+	return f.proxy, nil
+}
+
+func (c *codex) SecureFiles(mcp []protocol.MCPEntry, aiProxy bool) error {
+	return tightenIf(anySecret(mcp) || aiProxy, c.configFile())
 }

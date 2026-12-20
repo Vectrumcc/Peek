@@ -32,7 +32,7 @@ func fast(o Options) Options {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for i := 0; i < 400; i++ {
+	for i := 0; i < 1000; i++ {
 		if cond() {
 			return
 		}
@@ -364,11 +364,13 @@ func TestDaemonBackoffResetsAfterStableConnection(t *testing.T) {
 	var waits []time.Duration
 	var connects atomic.Int32
 	o := fast(Options{
-		StableAfter: 40 * time.Millisecond,
+		// Wide margins on both sides: instant failures stay far below
+		// StableAfter, the long connection far above it.
+		StableAfter: 250 * time.Millisecond,
 		MaxBackoff:  80 * time.Millisecond,
 		Events: func(ctx context.Context, on func(string)) error {
 			if connects.Add(1) == 4 {
-				time.Sleep(60 * time.Millisecond) // a connection that lasted
+				time.Sleep(600 * time.Millisecond) // a connection that lasted
 			}
 			return io.ErrUnexpectedEOF
 		},

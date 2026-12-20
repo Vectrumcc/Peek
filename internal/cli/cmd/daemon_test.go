@@ -234,3 +234,32 @@ func TestGuardedUpdateSkipsRecentAttempt(t *testing.T) {
 		t.Fatal("retry after 1h expected")
 	}
 }
+
+func TestLogoutWithCorruptConfig(t *testing.T) {
+	isolate(t)
+	home := os.Getenv("HOME")
+	if err := os.MkdirAll(config.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path(), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var log []string
+	var out, errOut bytes.Buffer
+	c := NewRoot(Deps{Daemon: &fakeDaemon{log: &log}, Adapters: noExecAdapters(t, home)})
+	c.SetOut(&out)
+	c.SetErr(&errOut)
+	c.SetArgs([]string{"logout"})
+	if err := c.ExecuteContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(config.Path()); !os.IsNotExist(err) {
+		t.Errorf("config not removed: %v", err)
+	}
+	if strings.Join(log, ";") != "uninstall" {
+		t.Errorf("daemon log = %v", log)
+	}
+	if !strings.Contains(errOut.String(), "Warning") {
+		t.Errorf("no warning: %q", errOut.String())
+	}
+}
