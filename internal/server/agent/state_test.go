@@ -18,6 +18,7 @@ import (
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/skills"
 	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/ai-head/internal/skillpack"
 )
 
 type env struct {
@@ -299,7 +300,7 @@ func TestReportStoresAndLogs(t *testing.T) {
 
 func tarGz(t *testing.T, name string) []byte {
 	t.Helper()
-	b, _, err := skills.Pack(skillFiles(name))
+	b, _, err := skillpack.Pack(skillFiles(name))
 	if err != nil {
 		t.Fatal(err)
 	}

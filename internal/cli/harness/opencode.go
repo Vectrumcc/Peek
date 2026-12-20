@@ -40,7 +40,9 @@ func (o *openCode) configFile() string {
 	return filepath.Join(o.dir(), "opencode.json")
 }
 
-func (o *openCode) ConfigFiles() []string { return []string{o.configFile()} }
+func (o *openCode) ConfigFiles() []string  { return []string{o.configFile()} }
+func (o *openCode) MCPFiles() []string     { return o.ConfigFiles() }
+func (o *openCode) AIProxyFiles() []string { return o.ConfigFiles() }
 
 // openCodeMCP is the v2 mcp.servers.<n> shape we write. Reading is lenient
 // (decodeOpenCodeMCP) because user entries may use fields we do not model,
@@ -136,21 +138,33 @@ func (o *openCode) ListMCP() (map[string]protocol.MCPEntry, error) {
 	return known(servers), nil
 }
 
-func (o *openCode) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
+func (o *openCode) plan(entries []protocol.MCPEntry, owned []string) (*jsonDoc, string, mcpPlan, error) {
 	doc, path, err := o.load()
 	if err != nil {
-		return nil, err
+		return nil, "", mcpPlan{}, err
 	}
 	servers, legacy, err := o.entries(doc)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, "", mcpPlan{}, fmt.Errorf("%s: %w", path, err)
 	}
 	ownedSet := ownedForeign(servers, owned)
 	foreign := func(n string) bool {
 		_, isLegacy := legacy[n]
 		return ownedSet(n) || isLegacy // we never write the deprecated shape
 	}
-	p := planMCP(servers, entries, owned, foreign)
+	return doc, path, planMCP(servers, entries, owned, foreign), nil
+}
+
+func (o *openCode) PlanMCP(entries []protocol.MCPEntry, owned []string) (MCPPlan, error) {
+	_, _, p, err := o.plan(entries, owned)
+	return p.export(), err
+}
+
+func (o *openCode) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
+	doc, path, p, err := o.plan(entries, owned)
+	if err != nil {
+		return nil, err
+	}
 	var errs []error
 	var written []string
 	for _, name := range p.remove {

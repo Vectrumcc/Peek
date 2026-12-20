@@ -14,6 +14,8 @@ import (
 	"github.com/johannSo/ai-head/internal/server/assign"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/store"
+
+	"github.com/johannSo/ai-head/internal/skillpack"
 )
 
 var (
@@ -195,7 +197,7 @@ func fileInfos(files map[string]File) []FileInfo {
 	out := make([]FileInfo, 0, len(files))
 	for p, f := range files {
 		mode := 0o644
-		if f.executable() {
+		if f.Executable() {
 			mode = 0o755
 		}
 		out = append(out, FileInfo{Path: p, Size: len(f.Data), Mode: mode})
@@ -216,7 +218,7 @@ func (s *Service) SaveVersion(ctx context.Context, skillID string, files map[str
 	if err != nil {
 		return "", false, err
 	}
-	data, hash, err := Pack(files)
+	data, hash, err := skillpack.Pack(files)
 	if err != nil {
 		return "", false, err
 	}
@@ -263,7 +265,7 @@ func (s *Service) CurrentFiles(ctx context.Context, sk *Skill) (map[string]File,
 	if err != nil {
 		return nil, err
 	}
-	return Unpack(data)
+	return skillpack.Unpack(data)
 }
 
 // FileList returns the stored file list of the current version.

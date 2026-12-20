@@ -1,29 +1,17 @@
 package syncer
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
-	"strings"
 
 	"github.com/johannSo/ai-head/internal/cli/manifest"
 	"github.com/johannSo/ai-head/internal/protocol"
-)
-
-// Archive limits, matching the hub's.
-const (
-	maxSkillBytes = 20 << 20
-	maxSkillFiles = 2000
+	"github.com/johannSo/ai-head/internal/skillpack"
 )
 
 var (
@@ -53,8 +41,11 @@ func cacheRoot(dataDir string) string { return filepath.Join(dataDir, "skills") 
 func (r *runner) cached(ref protocol.SkillRef) (string, error) {
 	parent := filepath.Join(cacheRoot(r.opts.DataDir), ref.Name)
 	dir := filepath.Join(parent, ref.Hash)
-	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+	if intact(dir) {
 		return dir, nil
+	}
+	if err := os.RemoveAll(dir); err != nil { // damaged entry: fetch again
+		return "", err
 	}
 	data, err := r.client.DownloadSkill(r.ctx, ref.URL)
 	if err != nil {
@@ -64,7 +55,7 @@ func (r *runner) cached(ref protocol.SkillRef) (string, error) {
 	if got := hex.EncodeToString(sum[:]); got != ref.Hash {
 		return "", fmt.Errorf("hash mismatch: archive is %s, expected %s", got[:12], ref.Hash[:12])
 	}
-	files, err := unpack(data)
+	files, err := skillpack.Unpack(data)
 	if err != nil {
 		return "", fmt.Errorf("unpack: %w", err)
 	}
@@ -76,12 +67,16 @@ func (r *runner) cached(ref protocol.SkillRef) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(tmp) // no-op after the rename
-	for _, f := range files {
-		p := filepath.Join(tmp, filepath.FromSlash(f.name))
+	for name, f := range files {
+		p := filepath.Join(tmp, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(p, f.data, f.mode); err != nil {
+		mode := os.FileMode(0o644)
+		if f.Executable() {
+			mode = 0o755
+		}
+		if err := os.WriteFile(p, f.Data, mode); err != nil {
 			return "", err
 		}
 	}
@@ -92,78 +87,6 @@ func (r *runner) cached(ref protocol.SkillRef) (string, error) {
 		return "", err
 	}
 	return dir, nil
-}
-
-type skillFile struct {
-	name string
-	data []byte
-	mode os.FileMode
-}
-
-// unpack reads a skill tar.gz like the hub does: absolute paths and ".."
-// are rejected, links skipped, at most 2000 files and 20 MiB of content.
-func unpack(tarGz []byte) ([]skillFile, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(tarGz))
-	if err != nil {
-		return nil, err
-	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	var out []skillFile
-	var total int64
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		switch h.Typeflag {
-		case tar.TypeReg:
-		case tar.TypeDir, tar.TypeXGlobalHeader, tar.TypeSymlink, tar.TypeLink:
-			continue
-		default:
-			return nil, fmt.Errorf("unsupported entry %q (type %c)", h.Name, h.Typeflag)
-		}
-		name, err := cleanPath(h.Name)
-		if err != nil {
-			return nil, err
-		}
-		if len(out) >= maxSkillFiles {
-			return nil, errors.New("too many files")
-		}
-		data, err := io.ReadAll(io.LimitReader(tr, maxSkillBytes-total+1))
-		if err != nil {
-			return nil, err
-		}
-		if total += int64(len(data)); total > maxSkillBytes {
-			return nil, errors.New("skill too large")
-		}
-		mode := os.FileMode(0o644)
-		if fs.FileMode(h.Mode)&0o111 != 0 {
-			mode = 0o755
-		}
-		out = append(out, skillFile{name: name, data: data, mode: mode})
-	}
-	return out, nil
-}
-
-func cleanPath(p string) (string, error) {
-	p = strings.ReplaceAll(p, "\\", "/")
-	if p == "" || strings.HasPrefix(p, "/") {
-		return "", fmt.Errorf("invalid path %q", p)
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == ".." {
-			return "", fmt.Errorf("invalid path %q", p)
-		}
-	}
-	c := path.Clean(p)
-	if c == "." {
-		return "", fmt.Errorf("invalid path %q", p)
-	}
-	return c, nil
 }
 
 // installDir copies src to <skillsDir>/<name> through a temp dir and a

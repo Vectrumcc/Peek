@@ -14,6 +14,8 @@ import (
 	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/httpx"
+
+	"github.com/johannSo/ai-head/internal/skillpack"
 )
 
 const maxUpload = 20 << 20
@@ -125,17 +127,17 @@ func (h handler) created(w http.ResponseWriter, sk *Skill, err error) {
 
 func inlineFiles(in map[string]string) (map[string]File, error) {
 	out := map[string]File{}
-	if len(in) > MaxFiles {
+	if len(in) > skillpack.MaxFiles {
 		return nil, errors.New("too many files")
 	}
 	var total int
 	for p, c := range in {
-		name, err := cleanPath(p)
+		name, err := skillpack.CleanPath(p)
 		if err != nil {
 			return nil, err
 		}
 		total += len(c)
-		if total > MaxTotalBytes {
+		if total > skillpack.MaxTotalBytes {
 			return nil, errors.New("skill too large")
 		}
 		out[name] = File{Data: []byte(c), Mode: 0o644}
@@ -261,7 +263,7 @@ func (h handler) file(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, err)
 		return
 	}
-	p, err := cleanPath(r.URL.Query().Get("path"))
+	p, err := skillpack.CleanPath(r.URL.Query().Get("path"))
 	if err != nil {
 		httpx.Error(w, 400, "invalid path")
 		return
@@ -302,7 +304,7 @@ func (h handler) putFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for p, c := range b.Files {
-		name, err := cleanPath(p)
+		name, err := skillpack.CleanPath(p)
 		if err != nil {
 			httpx.Error(w, 400, err.Error())
 			return
@@ -321,7 +323,7 @@ func (h handler) putFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, err.Error())
 		return
 	}
-	if len(files) > MaxFiles {
+	if len(files) > skillpack.MaxFiles {
 		httpx.Error(w, 400, "too many files")
 		return
 	}
@@ -329,7 +331,7 @@ func (h handler) putFiles(w http.ResponseWriter, r *http.Request) {
 	for _, f := range files {
 		total += len(f.Data)
 	}
-	if total > MaxTotalBytes {
+	if total > skillpack.MaxTotalBytes {
 		httpx.Error(w, 400, "skill too large")
 		return
 	}

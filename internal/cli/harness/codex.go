@@ -46,9 +46,11 @@ func (c *codex) Detect() bool {
 	return c.env.onPath("codex") || dirExists(c.home()) || dirExists(filepath.Join(c.env.Home, ".codex"))
 }
 
-func (c *codex) SkillsDir() string     { return filepath.Join(c.home(), "skills") }
-func (c *codex) configFile() string    { return filepath.Join(c.home(), "config.toml") }
-func (c *codex) ConfigFiles() []string { return []string{c.configFile()} }
+func (c *codex) SkillsDir() string      { return filepath.Join(c.home(), "skills") }
+func (c *codex) configFile() string     { return filepath.Join(c.home(), "config.toml") }
+func (c *codex) ConfigFiles() []string  { return []string{c.configFile()} }
+func (c *codex) MCPFiles() []string     { return c.ConfigFiles() }
+func (c *codex) AIProxyFiles() []string { return c.ConfigFiles() }
 
 // codexFile is config.toml split into the user's part and our model.
 type codexFile struct {
@@ -188,14 +190,26 @@ func (c *codex) ListMCP() (map[string]protocol.MCPEntry, error) {
 	return out, nil
 }
 
-func (c *codex) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
+func (c *codex) plan(entries []protocol.MCPEntry, owned []string) (*codexFile, mcpPlan, error) {
 	f, err := c.load()
 	if err != nil {
-		return nil, err
+		return nil, mcpPlan{}, err
 	}
 	// Ownership is structural: whatever sits outside our block is foreign.
 	foreign := f.foreignServers()
-	p := planMCP(f.mcp, entries, owned, func(n string) bool { _, ok := foreign[n]; return ok })
+	return f, planMCP(f.mcp, entries, owned, func(n string) bool { _, ok := foreign[n]; return ok }), nil
+}
+
+func (c *codex) PlanMCP(entries []protocol.MCPEntry, owned []string) (MCPPlan, error) {
+	_, p, err := c.plan(entries, owned)
+	return p.export(), err
+}
+
+func (c *codex) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
+	f, p, err := c.plan(entries, owned)
+	if err != nil {
+		return nil, err
+	}
 	var errs []error
 	var written []string
 	for _, name := range p.remove {

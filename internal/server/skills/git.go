@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/johannSo/ai-head/internal/skillpack"
 )
 
 // CloneTimeout bounds one git clone.
@@ -186,7 +188,7 @@ func collectFiles(root, rel string) (map[string]File, error) {
 		return nil, errors.New("path escapes the repository")
 	}
 	files := map[string]File{}
-	var lim limiter
+	var lim skillpack.Limiter
 	err := filepath.WalkDir(base, func(p string, de fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -204,7 +206,7 @@ func collectFiles(root, rel string) (map[string]File, error) {
 		if err != nil {
 			return err
 		}
-		if err := lim.add(info.Size()); err != nil {
+		if err := lim.Add(info.Size()); err != nil {
 			return err
 		}
 		data, err := os.ReadFile(p)
@@ -212,7 +214,7 @@ func collectFiles(root, rel string) (map[string]File, error) {
 			return err
 		}
 		r, _ := filepath.Rel(base, p)
-		name, err := cleanPath(filepath.ToSlash(r))
+		name, err := skillpack.CleanPath(filepath.ToSlash(r))
 		if err != nil {
 			return err
 		}
@@ -228,5 +230,5 @@ func cleanSubpath(p string) (string, error) {
 	if p == "" || p == "." || p == "./" {
 		return ".", nil
 	}
-	return cleanPath(strings.TrimSuffix(p, "/"))
+	return skillpack.CleanPath(strings.TrimSuffix(p, "/"))
 }

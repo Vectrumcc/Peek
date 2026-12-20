@@ -60,9 +60,16 @@ type Adapter interface {
 	// we set. Foreign proxy settings yield &ConflictError{Names:
 	// []string{AIProxyItem}} and are left untouched.
 	SetAIProxy(cfg *protocol.AIProxyConfig) error
+	// PlanMCP reports what ApplyMCP(entries, owned) would do, without
+	// writing anything. It applies the same ownership rules.
+	PlanMCP(entries []protocol.MCPEntry, owned []string) (MCPPlan, error)
 	// ConfigFiles lists the files the adapter may change (directly or via
-	// the harness CLI), for backup before the first write.
+	// the harness CLI): the union of MCPFiles and AIProxyFiles.
 	ConfigFiles() []string
+	// MCPFiles lists the files ApplyMCP may change.
+	MCPFiles() []string
+	// AIProxyFiles lists the files SetAIProxy may change.
+	AIProxyFiles() []string
 	// ListMCP returns all current MCP entries, ours and foreign.
 	ListMCP() (map[string]protocol.MCPEntry, error)
 }
@@ -166,6 +173,22 @@ type mcpPlan struct {
 	upsert    []protocol.MCPEntry
 	remove    []string
 	conflicts []string
+}
+
+// MCPPlan is what ApplyMCP would do: names to add or change, owned names
+// to remove, and desired names skipped as foreign.
+type MCPPlan struct {
+	Upsert    []string
+	Remove    []string
+	Conflicts []string
+}
+
+func (p mcpPlan) export() MCPPlan {
+	out := MCPPlan{Remove: p.remove, Conflicts: p.conflicts}
+	for _, e := range p.upsert {
+		out.Upsert = append(out.Upsert, e.Name)
+	}
+	return out
 }
 
 // planMCP decides what ApplyMCP does. foreign reports names that exist but

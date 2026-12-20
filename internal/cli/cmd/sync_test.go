@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -55,6 +56,12 @@ func agentHub(t *testing.T) (srv *httptest.Server, reports *int) {
 	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, reports
+}
+
+// row reports whether out has a table row with these cells, whatever the
+// column padding.
+func row(out string, cells ...string) bool {
+	return regexp.MustCompile(`(?m)^` + strings.Join(cells, `\s+`) + `\s*$`).MatchString(out)
 }
 
 func TestSyncCommandFlow(t *testing.T) {
@@ -100,7 +107,7 @@ func TestSyncCommandFlow(t *testing.T) {
 	}
 	out, err = run(t, d, "sync", "-v")
 	must(err)
-	if !strings.Contains(out, "codex    skill  pdf   unchanged") {
+	if !row(out, "codex", "skill", "pdf", "unchanged") {
 		t.Errorf("sync -v out=%q", out)
 	}
 
@@ -112,7 +119,7 @@ func TestSyncCommandFlow(t *testing.T) {
 	}
 	out, err = run(t, d, "sync", "--dry-run")
 	must(err)
-	if !strings.Contains(out, "Dry run: 1 installed (nothing written).") || !strings.Contains(out, "codex    skill  pdf   installed") {
+	if !strings.Contains(out, "Dry run: 1 installed (nothing written).") || !row(out, "codex", "skill", "pdf", "installed") {
 		t.Errorf("dry-run out=%q", out)
 	}
 	if _, err := os.Stat(skill); !os.IsNotExist(err) {

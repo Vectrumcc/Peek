@@ -14,6 +14,9 @@ var ErrLocked = errors.New("another sync is still running")
 
 const lockPoll = 100 * time.Millisecond
 
+// onLockBusy, if set (tests), is called once when a run starts waiting.
+var onLockBusy func()
+
 // lock takes an exclusive flock on <dataDir>/sync.lock, waiting up to
 // timeout. flock is per open file, so it also serialises runs within one
 // process (CLI command vs daemon).
@@ -26,7 +29,7 @@ func lock(ctx context.Context, dataDir string, timeout time.Duration) (unlock fu
 		return nil, err
 	}
 	deadline := time.Now().Add(timeout)
-	for {
+	for waited := false; ; waited = true {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			return func() {
@@ -37,6 +40,9 @@ func lock(ctx context.Context, dataDir string, timeout time.Duration) (unlock fu
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			f.Close()
 			return nil, err
+		}
+		if !waited && onLockBusy != nil {
+			onLockBusy()
 		}
 		if !time.Now().Before(deadline) {
 			f.Close()

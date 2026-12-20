@@ -23,6 +23,7 @@ import (
 	"github.com/johannSo/ai-head/internal/server/mcpgw"
 	"github.com/johannSo/ai-head/internal/server/skills"
 	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/ai-head/internal/skillpack"
 )
 
 var pingEvery = 25 * time.Second
@@ -221,7 +222,7 @@ func (h *handlers) importItems(w http.ResponseWriter, r *http.Request) {
 	}
 	res := protocol.ImportResult{SkillsCreated: []string{}, MCPsCreated: []string{}, Skipped: []string{}}
 	for _, s := range req.Skills {
-		files, err := skills.Unpack(s.TarGz)
+		files, err := skillpack.Unpack(s.TarGz)
 		if err != nil {
 			res.Skipped = append(res.Skipped, fmt.Sprintf("skill %s: invalid archive", s.Name))
 			continue

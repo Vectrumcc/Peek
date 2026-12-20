@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -132,15 +133,19 @@ func tarGz(t *testing.T, files map[string]string) ([]byte, string) {
 // fakeRunner records harness CLI calls and emulates `claude mcp add-json`
 // and `claude mcp remove` on <home>/.claude.json like the real CLI.
 type fakeRunner struct {
-	home  string
-	mu    sync.Mutex
-	calls []string
+	home    string
+	missing bool // behave as if the claude binary were not installed
+	mu      sync.Mutex
+	calls   []string
 }
 
 func (f *fakeRunner) run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	if f.missing {
+		return nil, &exec.Error{Name: name, Err: exec.ErrNotFound}
+	}
 	if name != "claude" || len(args) < 5 || args[0] != "mcp" {
 		return nil, errors.New("unexpected command")
 	}
@@ -482,6 +487,23 @@ func snapshot(t *testing.T, root string) map[string]string {
 	return out
 }
 
+// sameTree fails the test if two snapshots differ in any path or content.
+func sameTree(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	for p, c := range before {
+		if got, ok := after[p]; !ok {
+			t.Errorf("%s removed", p)
+		} else if got != c {
+			t.Errorf("%s changed", p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			t.Errorf("%s created", p)
+		}
+	}
+}
+
 var (
 	gateway = protocol.MCPEntry{Name: "aihead", Type: "http", URL: "https://hub.example/mcp",
 		Headers: map[string]string{"Authorization": "Bearer aih_mcp_x"}}
@@ -511,15 +533,7 @@ func TestDryRunWritesNothing(t *testing.T) {
 			}
 		}
 	}
-	after := snapshot(t, te.home)
-	if len(before) != len(after) {
-		t.Errorf("home changed:\nbefore %v\nafter  %v", before, after)
-	}
-	for p, c := range before {
-		if after[p] != c {
-			t.Errorf("%s changed", p)
-		}
-	}
+	sameTree(t, before, snapshot(t, te.home))
 	if exists(te.data) {
 		t.Error("data dir written in dry-run")
 	}
@@ -700,8 +714,9 @@ func TestHubUnreachableWritesNothing(t *testing.T) {
 	if _, err := Run(context.Background(), h.client(), te.adapters, te.opts()); err == nil {
 		t.Fatal("want error")
 	}
-	if len(snapshot(t, te.home)) != len(before) || exists(manifest.Path(te.data)) {
-		t.Error("wrote despite unreachable hub")
+	sameTree(t, before, snapshot(t, te.home))
+	if exists(manifest.Path(te.data)) || exists(filepath.Join(te.data, "skills")) {
+		t.Error("manifest or cache written despite unreachable hub")
 	}
 }
 
@@ -717,12 +732,21 @@ func TestConcurrentRunsSerialize(t *testing.T) {
 		t.Fatalf("want ErrLocked, got %v", err)
 	}
 
+	waiting := make(chan struct{})
+	onLockBusy = func() { close(waiting) }
+	t.Cleanup(func() { onLockBusy = nil })
 	done := make(chan error, 1)
 	go func() {
 		_, err := Run(context.Background(), h.client(), te.adapters, te.opts())
 		done <- err
 	}()
-	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("ran while locked: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("second run never waited for the lock")
+	}
 	select {
 	case err := <-done:
 		t.Fatalf("ran while locked: %v", err)
@@ -770,5 +794,163 @@ func TestUninstallRemovesEverythingManaged(t *testing.T) {
 	}
 	if exists(manifest.Path(te.data)) || exists(filepath.Join(te.data, "skills")) {
 		t.Error("manifest or cache left")
+	}
+}
+
+func TestOpenCodeKeepsCopyWhenClaudeInstallFails(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	ref := h.skill("pdf", pdfFiles)
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.OpenCode: {Skills: []protocol.SkillRef{ref}}})
+	te.sync(t, h)
+
+	// ~/.claude/skills is a file: the Claude Code install fails.
+	claudeSkills := filepath.Join(te.home, ".claude", "skills")
+	must(t, os.WriteFile(claudeSkills, []byte("x"), 0o644))
+	both := map[protocol.Harness]protocol.HarnessState{
+		protocol.ClaudeCode: {Skills: []protocol.SkillRef{ref}},
+		protocol.OpenCode:   {Skills: []protocol.SkillRef{ref}},
+	}
+	h.setState(both)
+	rep := te.sync(t, h)
+	if r := result(t, rep, protocol.ClaudeCode, "skill", "pdf"); r.Action != "error" {
+		t.Errorf("claude: %+v", r)
+	}
+	if r := result(t, rep, protocol.OpenCode, "skill", "pdf"); r.Action != "unchanged" || r.Message != "" {
+		t.Errorf("opencode: %+v", r)
+	}
+	if !exists(filepath.Join(te.skillDir(protocol.OpenCode, "pdf"), "SKILL.md")) {
+		t.Fatal("working opencode copy deleted")
+	}
+
+	// Once Claude Code has it, the OpenCode copy goes.
+	must(t, os.Remove(claudeSkills))
+	rep = te.sync(t, h)
+	if r := result(t, rep, protocol.OpenCode, "skill", "pdf"); r.Action != "removed" || r.Message != "provided via ~/.claude/skills" {
+		t.Errorf("opencode: %+v", r)
+	}
+}
+
+func TestBackupRecordsMissingFile(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	ocCfg := filepath.Join(te.home, ".config", "opencode", "opencode.json")
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.OpenCode: {MCP: []protocol.MCPEntry{gateway}}})
+	te.sync(t, h)
+	if !exists(ocCfg) || exists(ocCfg+".aihead.bak") {
+		t.Fatal("config should be created without a backup")
+	}
+	if m := loadManifest(t, te); !slices.Contains(m.BackedUp, ocCfg) {
+		t.Errorf("missing file not recorded: %v", m.BackedUp)
+	}
+	// The next write must not back up our own content as the original.
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.OpenCode: {MCP: []protocol.MCPEntry{gateway}, AIProxy: proxy}})
+	rep := te.sync(t, h)
+	if r := result(t, rep, protocol.OpenCode, "aiproxy", "aiproxy"); r.Action != "installed" {
+		t.Errorf("%+v", r)
+	}
+	if exists(ocCfg + ".aihead.bak") {
+		t.Error("backed up aihead-written content")
+	}
+}
+
+// busyClaude simulates Claude Code rewriting ~/.claude.json while we set
+// the AI proxy.
+type busyClaude struct {
+	harness.Adapter
+	home string
+}
+
+func (b busyClaude) SetAIProxy(cfg *protocol.AIProxyConfig) error {
+	path := filepath.Join(b.home, ".claude.json")
+	old, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, append(old, ' '), 0o600); err != nil {
+		return err
+	}
+	return b.Adapter.SetAIProxy(cfg)
+}
+
+func TestAIProxyIgnoresClaudeStateChanges(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	te.adapters[0] = busyClaude{Adapter: te.adapters[0], home: te.home}
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.ClaudeCode: {AIProxy: proxy}})
+	te.sync(t, h)
+	rep := te.sync(t, h)
+	if r := result(t, rep, protocol.ClaudeCode, "aiproxy", "aiproxy"); r.Action != "unchanged" {
+		t.Errorf("%+v", r)
+	}
+}
+
+func TestDamagedCacheRefetched(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	ref := h.skill("pdf", pdfFiles)
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.Codex: {Skills: []protocol.SkillRef{ref}}})
+	te.sync(t, h)
+
+	must(t, os.Remove(filepath.Join(te.data, "skills", "pdf", ref.Hash, "SKILL.md")))
+	must(t, os.RemoveAll(te.skillDir(protocol.Codex, "pdf")))
+	rep := te.sync(t, h)
+	if r := result(t, rep, protocol.Codex, "skill", "pdf"); r.Action != "installed" {
+		t.Errorf("%+v", r)
+	}
+	if readFile(t, filepath.Join(te.skillDir(protocol.Codex, "pdf"), "SKILL.md")) != pdfFiles["SKILL.md"] {
+		t.Error("not reinstalled from a fresh download")
+	}
+	if h.downloads != 2 {
+		t.Errorf("downloads = %d", h.downloads)
+	}
+}
+
+func TestUndetectedHarnessWithoutCLI(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	ref := h.skill("pdf", pdfFiles)
+	h.setState(map[protocol.Harness]protocol.HarnessState{
+		protocol.ClaudeCode: {Skills: []protocol.SkillRef{ref}, MCP: []protocol.MCPEntry{gateway}},
+	})
+	te.sync(t, h)
+
+	// Claude Code uninstalled: its dir and binary are gone, ~/.claude.json
+	// still lists our entry.
+	must(t, os.RemoveAll(filepath.Join(te.home, ".claude")))
+	te.runner.missing = true
+	rep := te.sync(t, h)
+	r := result(t, rep, protocol.ClaudeCode, "mcp", "aihead")
+	if r.Action != "skipped" || r.Message != "harness not installed; entry left in config" {
+		t.Errorf("%+v", r)
+	}
+	if r := result(t, rep, protocol.ClaudeCode, "skill", "pdf"); r.Action != "removed" {
+		t.Errorf("%+v", r)
+	}
+	if !rep.OK {
+		t.Error("missing harness CLI must not fail the sync")
+	}
+	if m := loadManifest(t, te); !m.Empty() {
+		t.Errorf("manifest still owns items: %+v", m)
+	}
+	// Nothing left to retry on the next run.
+	te.runner.calls = nil
+	rep = te.sync(t, h)
+	if len(rep.Results) != 0 || len(te.runner.calls) != 0 {
+		t.Errorf("results=%+v calls=%v", rep.Results, te.runner.calls)
+	}
+}
+
+func TestDryRunReadoptsCodexEntry(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.Codex: {MCP: []protocol.MCPEntry{gateway}}})
+	te.sync(t, h)
+	must(t, manifest.Remove(te.data)) // manifest lost; the marker block still has our entry
+
+	o := te.opts()
+	o.DryRun = true
+	rep, err := Run(context.Background(), h.client(), te.adapters, o)
+	must(t, err)
+	if r := result(t, rep, protocol.Codex, "mcp", "aihead"); r.Action != "unchanged" {
+		t.Errorf("dry-run: %+v", r)
+	}
+	rep = te.sync(t, h)
+	if r := result(t, rep, protocol.Codex, "mcp", "aihead"); r.Action != "unchanged" {
+		t.Errorf("real run: %+v", r)
+	}
+	if got := loadManifest(t, te).MCP[protocol.Codex]; !slices.Equal(got, []string{"aihead"}) {
+		t.Errorf("not re-adopted: %v", got)
 	}
 }

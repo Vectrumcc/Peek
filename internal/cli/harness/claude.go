@@ -46,7 +46,9 @@ func (c *claude) stateFile() string {
 	return filepath.Join(c.env.Home, ".claude.json")
 }
 
-func (c *claude) ConfigFiles() []string { return []string{c.settingsFile(), c.stateFile()} }
+func (c *claude) ConfigFiles() []string  { return []string{c.settingsFile(), c.stateFile()} }
+func (c *claude) MCPFiles() []string     { return []string{c.stateFile()} }
+func (c *claude) AIProxyFiles() []string { return []string{c.settingsFile()} }
 
 // claudeMCP is an mcpServers entry as `claude mcp add-json` takes it.
 type claudeMCP struct {
@@ -94,12 +96,24 @@ func (c *claude) servers() (map[string]protocol.MCPEntry, error) {
 	return out, nil
 }
 
-func (c *claude) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
+func (c *claude) plan(entries []protocol.MCPEntry, owned []string) (map[string]protocol.MCPEntry, mcpPlan, error) {
 	current, err := c.servers()
+	if err != nil {
+		return nil, mcpPlan{}, err
+	}
+	return current, planMCP(current, entries, owned, ownedForeign(current, owned)), nil
+}
+
+func (c *claude) PlanMCP(entries []protocol.MCPEntry, owned []string) (MCPPlan, error) {
+	_, p, err := c.plan(entries, owned)
+	return p.export(), err
+}
+
+func (c *claude) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string, error) {
+	current, p, err := c.plan(entries, owned)
 	if err != nil {
 		return nil, err
 	}
-	p := planMCP(current, entries, owned, ownedForeign(current, owned))
 	var errs []error
 	for _, name := range p.remove {
 		if _, err := c.env.run(nil, "claude", "mcp", "remove", "--scope", "user", name); err != nil {
