@@ -37,13 +37,14 @@ const stopTimeout = 2 * time.Second
 type serverConfig struct {
 	ID, Name, Transport, Command, URL string
 	Args                              []string
-	Env, Headers                      map[string]string
+	Env, Headers                      map[string]string // Headers: only with auth=headers
 }
 
 // upstream is the lazily connected client side of one remote MCP server.
 type upstream struct {
-	m   *Manager
-	cfg serverConfig
+	m     *Manager
+	cfg   serverConfig
+	oauth *oauthHandler // non-nil for auth=oauth
 
 	mu         sync.Mutex
 	closed     bool
@@ -53,7 +54,7 @@ type upstream struct {
 	failures   int
 	retryAt    time.Time
 	lastErr    string
-	status     string // as persisted: ok|error|unknown
+	status     string // as persisted: ok|error|needs_reauth|unknown
 	statusMsg  string // last_error as persisted
 	tools      []*mcp.Tool
 	cacheJSON  string // tools_cache as persisted
@@ -127,10 +128,14 @@ func childEnv(base []string, extra map[string]string) []string {
 
 func (u *upstream) transport() (mcp.Transport, *tailBuffer) {
 	if u.cfg.Transport == TransportHTTP {
-		return &mcp.StreamableClientTransport{
+		t := &mcp.StreamableClientTransport{
 			Endpoint:   u.cfg.URL,
 			HTTPClient: headerClient(u.cfg.Headers),
-		}, nil
+		}
+		if u.oauth != nil {
+			t.OAuthHandler = u.oauth
+		}
+		return t, nil
 	}
 	cmd := exec.Command(u.cfg.Command, u.cfg.Args...)
 	cmd.Env = childEnv(os.Environ(), u.cfg.Env)
@@ -182,10 +187,21 @@ var ErrClosed = errors.New("mcp upstream closed")
 func (u *upstream) acquire(ctx context.Context) (*mcp.ClientSession, error) {
 	for {
 		u.mu.Lock()
-		switch {
-		case u.closed:
+		if u.closed {
 			u.mu.Unlock()
 			return nil, ErrClosed
+		}
+		if err := u.reauthLocked(); err != nil {
+			// Only the owner can fix this: fail at once, never dial.
+			cs := u.session
+			u.session = nil
+			u.mu.Unlock()
+			if cs != nil {
+				u.m.closeSession(cs)
+			}
+			return nil, err
+		}
+		switch {
 		case u.session != nil:
 			cs := u.session
 			u.inflight++
@@ -262,9 +278,29 @@ func (u *upstream) fail(cs *mcp.ClientSession, err error) {
 	u.m.closeSession(cs)
 }
 
+// reauthLocked returns an error (and persists status needs_reauth) when the
+// server's OAuth sign-in is missing or no longer valid.
+func (u *upstream) reauthLocked() error {
+	if u.oauth == nil {
+		return nil
+	}
+	reason := u.oauth.needsReauth()
+	if reason == "" {
+		return nil
+	}
+	err := fmt.Errorf("%w (%s)", ErrNeedsReauth, reason)
+	u.setStatusLocked(StatusNeedsReauth, err.Error())
+	return err
+}
+
 // failLocked schedules the reconnect backoff (BackoffMin doubling up to
-// BackoffMax) and persists the error status.
+// BackoffMax) and persists the error status. A failure caused by a lost
+// OAuth sign-in is recorded as needs_reauth instead (no backoff: acquire
+// fails fast until the owner signs in again).
 func (u *upstream) failLocked(err error) {
+	if u.reauthLocked() != nil {
+		return
+	}
 	u.failures++
 	d := BackoffMin << (u.failures - 1)
 	if d > BackoffMax || d <= 0 {
@@ -288,8 +324,11 @@ func (u *upstream) setStatusLocked(status, msg string) {
 	prev := u.status
 	u.status, u.statusMsg = status, msg
 	u.m.saveStatus(u.cfg.ID, status, msg)
-	if status == StatusError && prev != StatusError {
+	switch {
+	case status == StatusError && prev != StatusError:
 		u.m.logError(u.cfg.Name, msg)
+	case status == StatusNeedsReauth && prev != StatusNeedsReauth:
+		u.m.logNeedsReauth(u.cfg.Name)
 	}
 }
 

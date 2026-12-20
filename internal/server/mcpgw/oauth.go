@@ -1,0 +1,349 @@
+package mcpgw
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+	"golang.org/x/oauth2"
+
+	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/ai-head/internal/version"
+)
+
+// OAuth timing knobs; package vars so tests can shorten them.
+var (
+	OAuthDiscoveryTimeout = 10 * time.Second // each discovery/registration request
+	OAuthTokenTimeout     = 15 * time.Second // code exchange and refresh
+	OAuthRevokeTimeout    = 5 * time.Second  // best-effort revocation on disconnect
+)
+
+// ErrNeedsReauth means the server's OAuth sign-in is missing or no longer
+// valid; only the owner can fix it (Connect on the MCP server page).
+var ErrNeedsReauth = errors.New("OAuth sign-in needed: connect this server again on its MCP server page")
+
+// discoveryClient is used for metadata and registration requests. Its nil
+// Transport lets oauthex apply its own SSRF and redirect protections.
+func discoveryClient() *http.Client { return &http.Client{Timeout: OAuthDiscoveryTimeout} }
+
+// tokenClient talks to token and revocation endpoints; never follows a
+// redirect to another host (the request carries the client secret/tokens).
+func tokenClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, CheckRedirect: httpx.SameHostRedirect}
+}
+
+// discovered is what the hub learned about a server's authorization setup.
+type discovered struct {
+	resource string   // RFC 8707 resource indicator (PRM resource, else the server URL)
+	scopes   []string // from the 401 challenge, else PRM scopes_supported
+	asm      *oauthex.AuthServerMeta
+}
+
+// discover runs MCP authorization discovery for serverURL: an
+// unauthenticated initialize for the 401 challenge, RFC 9728 protected
+// resource metadata (challenge URL, then well-known), RFC 8414 / OIDC
+// authorization server metadata.
+func discover(ctx context.Context, serverURL string) (*discovered, error) {
+	challenges := probe(ctx, serverURL)
+	prm, err := resourceMetadata(ctx, challenges, serverURL)
+	if err != nil {
+		return nil, err
+	}
+	issuer := prm.AuthorizationServers[0]
+	asm, err := auth.GetAuthServerMetadata(ctx, issuer, discoveryClient())
+	if err != nil {
+		return nil, fmt.Errorf("authorization server metadata: %w", err)
+	}
+	if asm == nil {
+		// 2025-03-26 servers without metadata: fixed endpoints on the issuer.
+		base := strings.TrimRight(issuer, "/")
+		asm = &oauthex.AuthServerMeta{Issuer: issuer, AuthorizationEndpoint: base + "/authorize",
+			TokenEndpoint: base + "/token", RegistrationEndpoint: base + "/register"}
+	}
+	if m := asm.CodeChallengeMethodsSupported; len(m) > 0 && !slices.Contains(m, "S256") {
+		return nil, fmt.Errorf("authorization server %s does not support PKCE S256", asm.Issuer)
+	}
+	if asm.AuthorizationEndpoint == "" || asm.TokenEndpoint == "" {
+		return nil, fmt.Errorf("authorization server %s metadata lacks endpoints", asm.Issuer)
+	}
+	d := &discovered{resource: prm.Resource, asm: asm}
+	if d.scopes = challengeScopes(challenges); len(d.scopes) == 0 {
+		d.scopes = prm.ScopesSupported
+	}
+	return d, nil
+}
+
+// probe sends an unauthenticated initialize and returns the challenges of a
+// 401/403 answer (none for any other outcome).
+func probe(ctx context.Context, serverURL string) []oauthex.Challenge {
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",`+
+		`"capabilities":{},"clientInfo":{"name":"aihead","version":%q}}}`, version.Version)
+	ctx, cancel := context.WithTimeout(ctx, OAuthDiscoveryTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL, strings.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := headerClient(nil).Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
+		return nil
+	}
+	cs, _ := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
+	return cs
+}
+
+func challengeParam(cs []oauthex.Challenge, key string) string {
+	for _, c := range cs {
+		if c.Scheme == "bearer" && c.Params[key] != "" {
+			return c.Params[key]
+		}
+	}
+	for _, c := range cs {
+		if c.Params[key] != "" {
+			return c.Params[key]
+		}
+	}
+	return ""
+}
+
+func challengeScopes(cs []oauthex.Challenge) []string {
+	return strings.Fields(challengeParam(cs, "scope"))
+}
+
+// resourceMetadata fetches the protected resource metadata, falling back to
+// the 2025-03-26 convention (the server's origin is the issuer).
+func resourceMetadata(ctx context.Context, cs []oauthex.Challenge, serverURL string) (*oauthex.ProtectedResourceMetadata, error) {
+	type candidate struct{ url, resource string }
+	var cands []candidate
+	if u := challengeParam(cs, "resource_metadata"); u != "" {
+		cands = append(cands, candidate{u, serverURL})
+	}
+	su, err := url.Parse(serverURL)
+	if err != nil {
+		return nil, err
+	}
+	origin := *su
+	origin.Path, origin.RawPath, origin.RawQuery, origin.Fragment = "", "", "", ""
+	wk := origin
+	wk.Path = "/.well-known/oauth-protected-resource/" + strings.TrimLeft(su.Path, "/")
+	cands = append(cands, candidate{wk.String(), serverURL})
+	wk.Path = "/.well-known/oauth-protected-resource"
+	cands = append(cands, candidate{wk.String(), origin.String()})
+	for _, c := range cands {
+		prm, err := oauthex.GetProtectedResourceMetadata(ctx, c.url, c.resource, discoveryClient())
+		if err != nil || prm == nil {
+			continue
+		}
+		if len(prm.AuthorizationServers) == 0 {
+			return nil, errors.New("protected resource metadata lists no authorization server")
+		}
+		return prm, nil
+	}
+	return &oauthex.ProtectedResourceMetadata{Resource: canonicalResource(serverURL),
+		AuthorizationServers: []string{origin.String()}}, nil
+}
+
+// canonicalResource is the server URL as an RFC 8707 resource: lowercase
+// scheme and host, no fragment.
+func canonicalResource(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	u.Scheme, u.Host, u.Fragment = strings.ToLower(u.Scheme), strings.ToLower(u.Host), ""
+	return u.String()
+}
+
+// errNoRegistration is answered with 422: the owner must enter a client.
+var errNoRegistration = errors.New("This server doesn't support automatic registration. Enter a client ID (and secret) from the provider.")
+
+// registerClient performs RFC 7591 dynamic client registration.
+func registerClient(ctx context.Context, asm *oauthex.AuthServerMeta, redirectURI string) (*oauthex.ClientRegistrationResponse, error) {
+	if asm.RegistrationEndpoint == "" {
+		return nil, errNoRegistration
+	}
+	method := "none"
+	if sup := asm.TokenEndpointAuthMethodsSupported; len(sup) > 0 && !slices.Contains(sup, "none") {
+		method = "client_secret_basic"
+		if slices.Contains(sup, "client_secret_post") {
+			method = "client_secret_post"
+		}
+	}
+	return oauthex.RegisterClient(ctx, asm.RegistrationEndpoint, &oauthex.ClientRegistrationMetadata{
+		RedirectURIs:            []string{redirectURI},
+		GrantTypes:              []string{"authorization_code", "refresh_token"},
+		ResponseTypes:           []string{"code"},
+		TokenEndpointAuthMethod: method,
+		ClientName:              "ai-head",
+	}, discoveryClient())
+}
+
+func issuersEqual(a, b string) bool { return strings.TrimRight(a, "/") == strings.TrimRight(b, "/") }
+
+// revoke revokes the token at the RFC 7009 endpoint (refresh token first),
+// best effort.
+func revoke(ctx context.Context, st *oauthState) {
+	if st.RevocationEndpoint == "" || st.Token == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, OAuthRevokeTimeout)
+	defer cancel()
+	c := tokenClient(OAuthRevokeTimeout)
+	for _, t := range []struct{ tok, hint string }{
+		{st.Token.RefreshToken, "refresh_token"}, {st.Token.AccessToken, "access_token"},
+	} {
+		if t.tok == "" {
+			continue
+		}
+		form := url.Values{"token": {t.tok}, "token_type_hint": {t.hint}}
+		if st.ClientSecret == "" {
+			form.Set("client_id", st.ClientID)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, st.RevocationEndpoint, strings.NewReader(form.Encode()))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if st.ClientSecret != "" {
+			req.SetBasicAuth(url.QueryEscape(st.ClientID), url.QueryEscape(st.ClientSecret))
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			return
+		}
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+	}
+}
+
+// oauthHandler implements auth.OAuthHandler for one upstream. It never
+// prompts: a missing, expired or rejected sign-in flags the server as
+// needing re-authorization and fails the request at once.
+type oauthHandler struct {
+	m    *Manager
+	id   string
+	conf *oauth2.Config
+
+	mu     sync.Mutex
+	src    oauth2.TokenSource // refreshing source; nil without a token
+	last   *oauth2.Token      // last token seen (to detect refreshes)
+	enc    string             // its stored ciphertext
+	reauth string             // non-empty once sign-in is needed: why
+}
+
+func newOAuthHandler(m *Manager, st *oauthState) *oauthHandler {
+	h := &oauthHandler{m: m, id: st.ServerID, conf: st.config(), enc: st.TokenEnc}
+	switch {
+	case st.Token == nil:
+		h.reauth = "not signed in"
+	case st.Status == OAuthNeedsReauth:
+		h.reauth = "the sign-in expired or was revoked"
+	default:
+		// Refreshes outlive any one request: bind them to the manager.
+		ctx := context.WithValue(m.ctx, oauth2.HTTPClient, tokenClient(OAuthTokenTimeout))
+		h.last, h.src = st.Token, h.conf.TokenSource(ctx, st.Token)
+	}
+	return h
+}
+
+// needsReauth returns why sign-in is needed, or "".
+func (h *oauthHandler) needsReauth() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.reauth
+}
+
+// flag records that sign-in is needed and persists it (unless the stored
+// token was replaced meanwhile).
+func (h *oauthHandler) flag(reason string) {
+	h.mu.Lock()
+	if h.reauth != "" {
+		h.mu.Unlock()
+		return
+	}
+	h.reauth = reason
+	enc := h.enc
+	h.mu.Unlock()
+	markNeedsReauth(context.Background(), h.m.d, h.id, enc)
+}
+
+// TokenSource implements auth.OAuthHandler.
+func (h *oauthHandler) TokenSource(context.Context) (oauth2.TokenSource, error) {
+	if r := h.needsReauth(); r != "" {
+		return nil, fmt.Errorf("%w (%s)", ErrNeedsReauth, r)
+	}
+	return h, nil
+}
+
+// Token returns a valid access token, refreshing (and persisting the
+// refreshed token) when needed.
+func (h *oauthHandler) Token() (*oauth2.Token, error) {
+	h.mu.Lock()
+	src, last, reauth := h.src, h.last, h.reauth
+	h.mu.Unlock()
+	if reauth != "" || src == nil {
+		return nil, fmt.Errorf("%w (%s)", ErrNeedsReauth, reauth)
+	}
+	if !last.Valid() && last.RefreshToken == "" {
+		h.flag("the access token expired and there is no refresh token")
+		return nil, ErrNeedsReauth
+	}
+	tok, err := src.Token()
+	if err != nil {
+		var re *oauth2.RetrieveError
+		if errors.As(err, &re) {
+			// invalid_grant or any other answer from the token endpoint:
+			// the refresh token is no good. Not the description: it is
+			// provider text.
+			why := re.ErrorCode
+			if why == "" && re.Response != nil {
+				why = fmt.Sprintf("HTTP %d", re.Response.StatusCode)
+			}
+			h.flag("token refresh failed: " + why)
+			return nil, ErrNeedsReauth
+		}
+		return nil, err // network trouble: retry later
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if tok.AccessToken != h.last.AccessToken || tok.RefreshToken != h.last.RefreshToken {
+		h.last = tok
+		if enc, ok, err := swapToken(context.Background(), h.m.d, h.id, h.enc, tok); err == nil && ok {
+			h.enc = enc
+		}
+	}
+	return tok, nil
+}
+
+// Authorize implements auth.OAuthHandler: the server rejected our token. A
+// human has to sign in again, so fail instead of starting a flow.
+func (h *oauthHandler) Authorize(_ context.Context, _ *http.Request, resp *http.Response) error {
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	cs, _ := oauthex.ParseWWWAuthenticate(resp.Header.Values("WWW-Authenticate"))
+	if resp.StatusCode == http.StatusForbidden && challengeParam(cs, "error") != "insufficient_scope" {
+		return fmt.Errorf("the server refused access (HTTP 403)")
+	}
+	reason := "the server rejected the access token"
+	if resp.StatusCode == http.StatusForbidden {
+		reason = "the server needs more scopes"
+	}
+	h.flag(reason)
+	return fmt.Errorf("%w (%s)", ErrNeedsReauth, reason)
+}

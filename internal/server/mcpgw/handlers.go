@@ -30,13 +30,14 @@ const (
 	TransportStdio = "stdio"
 	TransportHTTP  = "http"
 
-	StatusOK      = "ok"
-	StatusError   = "error"
-	StatusUnknown = "unknown"
+	StatusOK          = "ok"
+	StatusError       = "error"
+	StatusUnknown     = "unknown"
+	StatusNeedsReauth = "needs_reauth" // OAuth sign-in missing or no longer valid
 )
 
 // Masked replaces secret values (env, headers) in API responses. Sending it
-// back in a PATCH keeps the stored value.
+// back in a PATCH keeps the stored value (also for oauthClientSecret).
 const Masked = "••••"
 
 // ReservedName is the gateway entry written into harnesses; no MCP server may use it.
@@ -92,6 +93,7 @@ func normStatus(s string) string {
 // record is a decrypted mcp_servers row.
 type record struct {
 	ID, Name, Mode, Transport, Command, URL string
+	Auth                                    string // none|headers|oauth
 	Args                                    []string
 	Env, Headers                            map[string]string
 	Enabled                                 bool
@@ -124,6 +126,8 @@ type ServerJSON struct {
 	Env           map[string]string `json:"env"`
 	URL           string            `json:"url"`
 	Headers       map[string]string `json:"headers"`
+	Auth          string            `json:"auth"`
+	OAuth         *OAuthJSON        `json:"oauth"` // null unless auth=oauth
 	Enabled       bool              `json:"enabled"`
 	DisabledTools []string          `json:"disabledTools"`
 	Tools         []ToolInfo        `json:"tools"`
@@ -132,6 +136,17 @@ type ServerJSON struct {
 	UsedBy        UsedBy            `json:"usedBy"`
 	CreatedAt     int64             `json:"createdAt"`
 	UpdatedAt     int64             `json:"updatedAt"`
+}
+
+// OAuthJSON is the OAuth sign-in state of a server (no secrets).
+type OAuthJSON struct {
+	Status          string `json:"status"` // disconnected|connected|needs_reauth
+	ClientID        string `json:"clientId"`
+	ManualClient    bool   `json:"manualClient"`
+	HasClientSecret bool   `json:"hasClientSecret"`
+	Scopes          string `json:"scopes"`
+	RedirectURI     string `json:"redirectUri"` // the callback the next sign-in uses
+	ExpiresAt       *int64 `json:"expiresAt"`   // access token expiry, unix ms
 }
 
 type handler struct {
@@ -151,9 +166,11 @@ func Mount(r chi.Router, d *deps.Deps, m *Manager) {
 	r.Delete("/api/mcp/{id}", h.delete)
 	r.Post("/api/mcp/{id}/test", h.test)
 	r.Put("/api/mcp/{id}/tools", h.putTools)
+	r.Post("/api/mcp/servers/{id}/oauth/start", h.oauthStart)
+	r.Delete("/api/mcp/servers/{id}/oauth", h.oauthDisconnect)
 }
 
-const selectCols = `id, name, mode, transport, command, args, env_enc, url, headers_enc, enabled, disabled_tools,
+const selectCols = `id, name, mode, transport, command, args, env_enc, url, headers_enc, auth, enabled, disabled_tools,
  tools_cache, status, last_error, created_at, updated_at`
 
 type rowScanner interface{ Scan(...any) error }
@@ -162,7 +179,7 @@ func (h handler) scan(r rowScanner) (*record, error) {
 	var rec record
 	var args, envEnc, hdrEnc, disabled string
 	if err := r.Scan(&rec.ID, &rec.Name, &rec.Mode, &rec.Transport, &rec.Command, &args, &envEnc, &rec.URL, &hdrEnc,
-		&rec.Enabled, &disabled, &rec.ToolsCache, &rec.Status, &rec.LastError, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+		&rec.Auth, &rec.Enabled, &disabled, &rec.ToolsCache, &rec.Status, &rec.LastError, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(args), &rec.Args)
@@ -193,9 +210,16 @@ func maskMap(m map[string]string) map[string]string {
 	return out
 }
 
-func (h handler) toJSON(ctx context.Context, rec *record) (*ServerJSON, error) {
+// callbackURL is the OAuth redirect URI of this hub.
+func (h handler) callbackURL(r *http.Request) string {
+	return strings.TrimRight(h.d.PublicURL(r), "/") + CallbackPath
+}
+
+func (h handler) toJSON(r *http.Request, rec *record) (*ServerJSON, error) {
+	ctx := r.Context()
 	out := &ServerJSON{ID: rec.ID, Name: rec.Name, Mode: rec.Mode, Transport: rec.Transport, Command: rec.Command,
-		Args: rec.Args, Env: maskMap(rec.Env), URL: rec.URL, Headers: maskMap(rec.Headers), Enabled: rec.Enabled,
+		Args: rec.Args, Env: maskMap(rec.Env), URL: rec.URL, Headers: maskMap(rec.Headers), Auth: rec.Auth,
+		Enabled:       rec.Enabled,
 		DisabledTools: rec.DisabledTools, Tools: []ToolInfo{}, Status: normStatus(rec.Status), LastError: rec.LastError,
 		CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}
 	if out.Args == nil {
@@ -207,6 +231,18 @@ func (h handler) toJSON(ctx context.Context, rec *record) (*ServerJSON, error) {
 	var tools []ToolInfo
 	if json.Unmarshal([]byte(rec.ToolsCache), &tools) == nil && tools != nil {
 		out.Tools = tools
+	}
+	if rec.Auth == AuthOAuth {
+		st, err := loadOAuth(ctx, h.d, rec.ID)
+		if err != nil {
+			return nil, err
+		}
+		out.OAuth = &OAuthJSON{Status: st.status(), ClientID: st.ClientID, ManualClient: st.ManualClient,
+			HasClientSecret: st.ClientSecret != "", Scopes: st.Scopes, RedirectURI: h.callbackURL(r)}
+		if st.Token != nil && !st.Token.Expiry.IsZero() {
+			ms := st.Token.Expiry.UnixMilli()
+			out.OAuth.ExpiresAt = &ms
+		}
 	}
 	devs, err := assign.DevicesWithItem(ctx, h.d.DB, assign.KindMCP, rec.ID)
 	if err != nil {
@@ -227,6 +263,9 @@ func normalize(rec *record) {
 	rec.URL = strings.TrimSpace(rec.URL)
 	if rec.Mode == "" {
 		rec.Mode = ModeRemote
+	}
+	if rec.Auth = strings.TrimSpace(rec.Auth); rec.Auth == "" {
+		rec.Auth = AuthHeaders
 	}
 	if rec.Transport == "" {
 		if rec.Command != "" {
@@ -272,6 +311,15 @@ func validate(rec *record) string {
 	default:
 		return `transport must be "stdio" or "http"`
 	}
+	switch rec.Auth {
+	case AuthHeaders:
+	case AuthNone, AuthOAuth:
+		if rec.Mode != ModeRemote || rec.Transport != TransportHTTP {
+			return `auth "none" and "oauth" apply only to remote (hub-side) HTTP servers`
+		}
+	default:
+		return `auth must be "none", "headers" or "oauth"`
+	}
 	for k, v := range rec.Env {
 		if k == "" || strings.ContainsAny(k, "=\x00") {
 			return "invalid environment variable name"
@@ -308,9 +356,9 @@ func (h handler) insert(ctx context.Context, rec *record) error {
 	now := time.Now().UnixMilli()
 	rec.ID, rec.CreatedAt, rec.UpdatedAt, rec.Status = store.NewID(), now, now, StatusUnknown
 	_, err = h.d.DB.SQL.ExecContext(ctx, `INSERT INTO mcp_servers(id,name,mode,transport,command,args,env_enc,url,
- headers_enc,enabled,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		rec.ID, rec.Name, rec.Mode, rec.Transport, rec.Command, string(args), envEnc, rec.URL, hdrEnc, rec.Enabled,
-		rec.Status, now, now)
+ headers_enc,auth,enabled,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		rec.ID, rec.Name, rec.Mode, rec.Transport, rec.Command, string(args), envEnc, rec.URL, hdrEnc, rec.Auth,
+		rec.Enabled, rec.Status, now, now)
 	if isUnique(err) {
 		return errExists
 	}
@@ -329,7 +377,7 @@ func (h handler) fail(w http.ResponseWriter, err error) {
 }
 
 func (h handler) respond(w http.ResponseWriter, r *http.Request, status int, rec *record) {
-	out, err := h.toJSON(r.Context(), rec)
+	out, err := h.toJSON(r, rec)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -361,7 +409,7 @@ func (h handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []*ServerJSON{}
 	for _, rec := range recs {
-		j, err := h.toJSON(ctx, rec)
+		j, err := h.toJSON(r, rec)
 		if err != nil {
 			h.fail(w, err)
 			return
@@ -389,7 +437,63 @@ type serverBody struct {
 	Env       map[string]string `json:"env"`
 	URL       string            `json:"url"`
 	Headers   map[string]string `json:"headers"`
+	Auth      string            `json:"auth"`
 	Enabled   *bool             `json:"enabled"`
+	// OAuth client entered by the owner (optional; empty = registration).
+	OAuthClientID     string `json:"oauthClientId"`
+	OAuthClientSecret string `json:"oauthClientSecret"`
+	OAuthScopes       string `json:"oauthScopes"`
+}
+
+// oauthInput is the owner-entered OAuth client of a create/patch body
+// (nil field = unchanged).
+type oauthInput struct {
+	ClientID, ClientSecret, Scopes *string
+}
+
+func (in oauthInput) empty() bool {
+	return in.ClientID == nil && in.ClientSecret == nil && in.Scopes == nil
+}
+
+// apply merges in onto st and returns a user-facing problem or "". A client
+// ID equal to the registered one keeps the registration; the secret
+// round-trips masked and only belongs to an owner-entered client.
+func (in oauthInput) apply(st *oauthState) string {
+	if in.ClientID != nil {
+		switch id := strings.TrimSpace(*in.ClientID); {
+		case id == "":
+			if st.ManualClient {
+				st.ClientID, st.ClientSecret, st.ManualClient = "", "", false
+			}
+		case id != st.ClientID:
+			st.ClientID, st.ClientSecret, st.ManualClient = id, "", true
+		}
+	}
+	if in.ClientSecret != nil {
+		switch v := *in.ClientSecret; {
+		case v == Masked:
+			if st.ClientSecret == "" {
+				return "oauthClientSecret: masked value has no stored secret"
+			}
+		case !st.ManualClient:
+			if v != "" {
+				return "oauthClientSecret needs an oauthClientId"
+			}
+		default:
+			st.ClientSecret = v
+		}
+	}
+	if in.Scopes != nil {
+		st.Scopes = strings.Join(strings.Fields(*in.Scopes), " ")
+	}
+	return ""
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func (h handler) create(w http.ResponseWriter, r *http.Request) {
@@ -399,15 +503,28 @@ func (h handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec := &record{Name: b.Name, Mode: b.Mode, Transport: b.Transport, Command: b.Command, Args: b.Args,
-		Env: b.Env, URL: b.URL, Headers: b.Headers, Enabled: b.Enabled == nil || *b.Enabled}
+		Env: b.Env, URL: b.URL, Headers: b.Headers, Auth: b.Auth, Enabled: b.Enabled == nil || *b.Enabled}
 	normalize(rec)
 	if msg := validate(rec); msg != "" {
+		httpx.Error(w, 400, msg)
+		return
+	}
+	in := oauthInput{optional(b.OAuthClientID), optional(b.OAuthClientSecret), optional(b.OAuthScopes)}
+	st := &oauthState{}
+	if msg := in.apply(st); msg != "" {
 		httpx.Error(w, 400, msg)
 		return
 	}
 	if err := h.insert(r.Context(), rec); err != nil {
 		h.fail(w, err)
 		return
+	}
+	if rec.Auth == AuthOAuth || !in.empty() {
+		st.ServerID = rec.ID
+		if err := saveOAuthConfig(r.Context(), h.d, h.d.DB.SQL, st); err != nil {
+			h.fail(w, err)
+			return
+		}
 	}
 	h.d.Activity.Add(r.Context(), activity.KindMCP, rec.Name, "MCP server created", map[string]any{"mcpId": rec.ID})
 	h.m.Reload(rec.ID)
@@ -436,12 +553,17 @@ type patchBody struct {
 	Env       map[string]string `json:"env"`
 	URL       *string           `json:"url"`
 	Headers   map[string]string `json:"headers"`
+	Auth      *string           `json:"auth"`
 	Enabled   *bool             `json:"enabled"`
+
+	OAuthClientID     *string `json:"oauthClientId"`
+	OAuthClientSecret *string `json:"oauthClientSecret"`
+	OAuthScopes       *string `json:"oauthScopes"`
 }
 
 // connKey is the part of a record that affects how the hub connects.
 func connKey(rec *record) string {
-	b, _ := json.Marshal([]any{rec.Mode, rec.Transport, rec.Command, rec.Args, rec.Env, rec.URL, rec.Headers})
+	b, _ := json.Marshal([]any{rec.Mode, rec.Transport, rec.Command, rec.Args, rec.Env, rec.URL, rec.Headers, rec.Auth})
 	return string(b)
 }
 
@@ -458,7 +580,7 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	normalize(rec) // so before/after compare like with like
-	before := connKey(rec)
+	before, beforeURL := connKey(rec), rec.URL
 	set := func(dst *string, v *string) {
 		if v != nil {
 			*dst = *v
@@ -481,11 +603,29 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request) {
 	if b.Enabled != nil {
 		rec.Enabled = *b.Enabled
 	}
+	if b.Auth != nil {
+		rec.Auth = *b.Auth
+	} else if rec.Mode != ModeRemote || rec.Transport != TransportHTTP {
+		rec.Auth = AuthHeaders // the only mode left for stdio/local servers
+	}
 	normalize(rec)
 	if msg := validate(rec); msg != "" {
 		httpx.Error(w, 400, msg)
 		return
 	}
+	in := oauthInput{b.OAuthClientID, b.OAuthClientSecret, b.OAuthScopes}
+	st, err := loadOAuth(ctx, h.d, rec.ID)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	oldClient := st.ClientID + "\x00" + st.ClientSecret
+	if msg := in.apply(st); msg != "" {
+		httpx.Error(w, 400, msg)
+		return
+	}
+	// A token belongs to its client and resource: a new one needs a new sign-in.
+	dropToken := st.Token != nil && (st.ClientID+"\x00"+st.ClientSecret != oldClient || rec.URL != beforeURL)
 	envEnc, err := sealMap(h.d, rec.Env)
 	if err != nil {
 		h.fail(w, err)
@@ -499,19 +639,34 @@ func (h handler) patch(w http.ResponseWriter, r *http.Request) {
 	args, _ := json.Marshal(rec.Args)
 	rec.UpdatedAt = time.Now().UnixMilli()
 	q := `UPDATE mcp_servers SET name=?, mode=?, transport=?, command=?, args=?, env_enc=?, url=?, headers_enc=?,
- enabled=?, updated_at=?`
+ auth=?, enabled=?, updated_at=?`
 	qargs := []any{rec.Name, rec.Mode, rec.Transport, rec.Command, string(args), envEnc, rec.URL, hdrEnc,
-		rec.Enabled, rec.UpdatedAt}
-	if connKey(rec) != before {
+		rec.Auth, rec.Enabled, rec.UpdatedAt}
+	if connKey(rec) != before || dropToken {
 		// The cached tools/status describe the old config. Otherwise leave
 		// them alone: the manager may have updated them since we read the row.
 		rec.Status, rec.LastError, rec.ToolsCache = StatusUnknown, "", "[]"
 		q += `, status=?, last_error=?, tools_cache=?`
 		qargs = append(qargs, rec.Status, rec.LastError, rec.ToolsCache)
 	}
-	_, err = h.d.DB.SQL.ExecContext(ctx, q+` WHERE id=?`, append(qargs, rec.ID)...)
+	tx, err := h.d.DB.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, q+` WHERE id=?`, append(qargs, rec.ID)...)
 	if isUnique(err) {
 		err = errExists
+	}
+	if err == nil && (rec.Auth == AuthOAuth || !in.empty()) {
+		err = saveOAuthConfig(ctx, h.d, tx, st)
+	}
+	if err == nil && dropToken {
+		err = storeToken(ctx, h.d, tx, rec.ID, nil, OAuthDisconnected)
+	}
+	if err == nil {
+		err = tx.Commit()
 	}
 	if err != nil {
 		h.fail(w, err)
@@ -546,6 +701,7 @@ func (h handler) delete(w http.ResponseWriter, r *http.Request) {
 	for _, q := range []string{
 		`DELETE FROM assignments WHERE item_kind='mcp' AND item_id=?`,
 		`DELETE FROM client_mcp WHERE mcp_id=?`,
+		`DELETE FROM mcp_oauth_pending WHERE server_id=?`,
 		`DELETE FROM mcp_servers WHERE id=?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, rec.ID); err != nil {
@@ -729,7 +885,7 @@ func (h handler) importJSON(w http.ResponseWriter, r *http.Request) {
 			res.Renamed = append(res.Renamed, renamedEntry{From: key, To: rec.Name})
 		}
 		h.m.Reload(rec.ID)
-		j, err := h.toJSON(ctx, rec)
+		j, err := h.toJSON(r, rec)
 		if err != nil {
 			h.fail(w, err)
 			return

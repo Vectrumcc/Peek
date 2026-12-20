@@ -32,8 +32,9 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Ha
 			httpx.JSON(w, 200, map[string]string{"version": version.Version})
 		})
 		auth.MountPublic(pub, d)
-		devices.MountPublic(pub, d) // /api/device/code, /api/device/token
-		install.Mount(pub, d)       // /install.sh, /dl/*
+		devices.MountPublic(pub, d)              // /api/device/code, /api/device/token
+		install.Mount(pub, d)                    // /install.sh, /dl/*
+		mcpgw.MountOAuthCallback(pub, d, mcpMgr) // /api/mcp/oauth/callback (the provider redirects the browser here)
 	})
 
 	r.Group(func(s chi.Router) {

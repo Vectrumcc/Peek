@@ -225,13 +225,14 @@ func (m *Manager) get(ctx context.Context, id string) (*upstream, error) {
 
 func (m *Manager) load(ctx context.Context, id string) (*upstream, error) {
 	var (
-		cfg                                            serverConfig
-		mode, args, envEnc, hdrEnc, cache, st, lastErr string
-		enabled                                        bool
+		cfg                                                      serverConfig
+		mode, args, envEnc, hdrEnc, cache, st, lastErr, authMode string
+		enabled                                                  bool
 	)
 	err := m.d.DB.SQL.QueryRowContext(ctx, `SELECT name, mode, transport, command, args, env_enc, url, headers_enc,
- enabled, tools_cache, status, last_error FROM mcp_servers WHERE id=?`, id).
-		Scan(&cfg.Name, &mode, &cfg.Transport, &cfg.Command, &args, &envEnc, &cfg.URL, &hdrEnc, &enabled, &cache, &st, &lastErr)
+ auth, enabled, tools_cache, status, last_error FROM mcp_servers WHERE id=?`, id).
+		Scan(&cfg.Name, &mode, &cfg.Transport, &cfg.Command, &args, &envEnc, &cfg.URL, &hdrEnc, &authMode, &enabled,
+			&cache, &st, &lastErr)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -248,10 +249,19 @@ func (m *Manager) load(ctx context.Context, id string) (*upstream, error) {
 	if cfg.Env, err = openMap(m.d, envEnc); err != nil {
 		return nil, err
 	}
-	if cfg.Headers, err = openMap(m.d, hdrEnc); err != nil {
-		return nil, err
+	if authMode == AuthHeaders {
+		if cfg.Headers, err = openMap(m.d, hdrEnc); err != nil {
+			return nil, err
+		}
 	}
 	u := &upstream{m: m, cfg: cfg, status: normStatus(st), statusMsg: lastErr, cacheJSON: cache}
+	if authMode == AuthOAuth && cfg.Transport == TransportHTTP {
+		ost, err := loadOAuth(ctx, m.d, id)
+		if err != nil {
+			return nil, err
+		}
+		u.oauth = newOAuthHandler(m, ost)
+	}
 	if u.status == StatusOK {
 		var tools []*mcp.Tool
 		if json.Unmarshal([]byte(cache), &tools) == nil {
@@ -272,6 +282,10 @@ func (m *Manager) saveTools(id, raw string) {
 
 func (m *Manager) logError(name, msg string) {
 	m.d.Activity.Add(context.Background(), activity.KindMCP, name, "MCP server error: "+msg, nil)
+}
+
+func (m *Manager) logNeedsReauth(name string) {
+	m.d.Activity.Add(context.Background(), activity.KindMCP, name, "MCP server needs OAuth sign-in", nil)
 }
 
 func openMap(d *deps.Deps, enc string) (map[string]string, error) {
