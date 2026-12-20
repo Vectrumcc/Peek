@@ -15,7 +15,7 @@ import {
   SunIcon,
   type LucideIcon,
 } from 'lucide-react'
-import { NavLink, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { useTheme, type Theme } from '@/components/theme'
@@ -39,6 +39,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from '@/components/ui/sidebar'
 import { api } from '@/lib/api'
 import { useMe, useVersion } from '@/lib/auth'
@@ -61,6 +62,8 @@ export function AppSidebar() {
   const { theme, setTheme } = useTheme()
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const { setOpenMobile } = useSidebar()
 
   async function logout() {
     try {
@@ -87,16 +90,12 @@ export function AppSidebar() {
             <SidebarMenu>
               {items.map((it) => (
                 <SidebarMenuItem key={it.to}>
-                  <NavLink to={it.to} end={it.end}>
-                    {({ isActive }) => (
-                      <SidebarMenuButton asChild isActive={isActive}>
-                        <span>
-                          <it.icon />
-                          <span>{it.label}</span>
-                        </span>
-                      </SidebarMenuButton>
-                    )}
-                  </NavLink>
+                  <SidebarMenuButton asChild isActive={it.end ? pathname === it.to : pathname === it.to || pathname.startsWith(`${it.to}/`)}>
+                    <Link to={it.to} onClick={() => setOpenMobile(false)}>
+                      <it.icon />
+                      <span>{it.label}</span>
+                    </Link>
+                  </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>

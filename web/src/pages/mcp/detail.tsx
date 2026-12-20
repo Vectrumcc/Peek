@@ -150,6 +150,11 @@ function Detail({ server }: { server: McpServer }) {
         {remote && server.status === 'error' && server.lastError && (
           <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2.5 font-mono text-xs text-destructive">{server.lastError}</p>
         )}
+        {server.toolsError && (
+          <p role="alert" className="rounded-md border border-warning/40 bg-warning/5 p-2.5 text-xs text-foreground">
+            <span className="font-medium">Tool settings couldn't be read.</span> <span className="font-mono">{server.toolsError}</span>
+          </p>
+        )}
         {tools.length > 0 ? (
           remote ? (
             <ToolsTable server={server} tools={tools} />

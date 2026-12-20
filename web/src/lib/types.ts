@@ -206,6 +206,8 @@ export interface McpServer {
   oauth: McpOAuth | null
   enabled: boolean
   disabledTools: string[]
+  /** Set when the stored disabled-tools list is unreadable. */
+  toolsError: string
   tools: McpTool[]
   status: McpStatus
   lastError: string

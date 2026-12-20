@@ -44,6 +44,7 @@ function CreateDialog({ open, setOpen }: { open: boolean; setOpen: (o: boolean) 
             <Label htmlFor="profile-name">Name</Label>
             <Input id="profile-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Backend work" maxLength={100} autoFocus />
           </div>
+          {create.isError && <p role="alert" className="text-sm text-destructive">Couldn't create profile: {create.error.message}</p>}
           <Button type="submit" disabled={!name.trim() || create.isPending}>{create.isPending ? 'Creating...' : 'Create profile'}</Button>
         </form>
       </DialogContent>
@@ -62,7 +63,7 @@ export default function ProfilesListPage() {
       {profiles.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : profiles.isError ? (
-        <EmptyState title="Couldn't load profiles" description={profiles.error.message} />
+        <EmptyState title="Couldn't load profiles" description={profiles.error.message} action={<Button variant="outline" size="sm" onClick={() => profiles.refetch()}>Try again</Button>} />
       ) : profiles.data.length === 0 ? (
         <EmptyState icon={LayersIcon} title="No profiles yet" description="Create one to assign skills and MCP servers to several devices at once." action={add} />
       ) : (

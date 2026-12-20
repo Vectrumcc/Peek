@@ -43,6 +43,9 @@ export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?:
   const [scopes, setScopes] = useState(initial?.oauth?.scopes ?? '')
   const [touched, setTouched] = useState(false)
 
+  // Changing a stored manual client ID drops its secret on save, so the masked secret no longer applies.
+  const secretDropped = clientSecret === MASK && clientId.trim() !== (initial?.oauth?.clientId ?? '')
+
   const nameError = name === 'aihead' ? '"aihead" is reserved for the hub gateway' : !MCP_NAME_RE.test(name) ? 'Use 1-48 lowercase letters, digits and dashes, starting with a letter or digit.' : ''
 
   const submit = (e: FormEvent) => {
@@ -62,7 +65,7 @@ export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?:
       url: stdio ? '' : url.trim(),
       headers: stdio || authKind !== 'headers' ? {} : fromRows(headers),
       auth: authKind,
-      ...(oauth && { oauthClientId: clientId.trim(), oauthClientSecret: !clientId.trim() || (clientSecret === MASK && clientId.trim() !== (initial?.oauth?.clientId ?? '')) ? '' : clientSecret, oauthScopes: scopes }),
+      ...(oauth && { oauthClientId: clientId.trim(), oauthClientSecret: !clientId.trim() || secretDropped ? '' : clientSecret, oauthScopes: scopes }),
     })
   }
 
@@ -138,8 +141,8 @@ export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?:
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="mcp-oauth-client-secret">Client secret</Label>
-                <Input id="mcp-oauth-client-secret" type="password" value={clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="Optional" className="font-mono" autoComplete="new-password" disabled={!clientId.trim()} />
-                <p className="text-xs text-muted-foreground">{clientSecret === MASK ? 'A secret is stored. Clear the field to remove it, or type a new one.' : 'Only for a client ID you entered.'}</p>
+                <Input id="mcp-oauth-client-secret" type="password" value={secretDropped ? '' : clientSecret} onChange={(e) => setClientSecret(e.target.value)} placeholder="Optional" className="font-mono" autoComplete="new-password" disabled={!clientId.trim()} />
+                <p className="text-xs text-muted-foreground">{secretDropped ? "The stored secret will be removed when you change the client ID. Enter the new client's secret." : clientSecret === MASK ? 'A secret is stored. Clear the field to remove it, or type a new one.' : 'Only for a client ID you entered.'}</p>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="mcp-oauth-scopes">Scopes</Label>

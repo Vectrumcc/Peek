@@ -84,6 +84,7 @@ export default function ProfileDetailPage() {
           </>
         }
       />
+      {rename.isError && <p role="alert" className="mb-4 text-sm text-destructive">Couldn't rename profile: {rename.error.message}</p>}
       <div className="space-y-8">
         <section className="space-y-3">
           <h2 className="text-sm font-medium">Assignments</h2>
@@ -93,6 +94,11 @@ export default function ProfileDetailPage() {
           <h2 className="text-sm font-medium">Devices using this profile</h2>
           {devices.isPending ? (
             <Skeleton className="h-12 w-full" />
+          ) : devices.isError ? (
+            <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
+              Couldn't load devices: {devices.error.message}
+              <Button variant="outline" size="sm" onClick={() => devices.refetch()}>Try again</Button>
+            </p>
           ) : users.length === 0 ? (
             <p className="text-sm text-muted-foreground">No device uses this profile yet. Pick it on a device page or when approving a device.</p>
           ) : (

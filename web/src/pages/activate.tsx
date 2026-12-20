@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import type { ApproveRequest, PendingDevice, Profile } from '@/lib/types'
 
 const NO_PROFILE = '__none__'
@@ -80,17 +80,35 @@ function Decision({ code }: { code: string }) {
 
   if (pending.isPending) return <Skeleton className="h-64 w-full" />
   if (pending.isError) {
+    const e = pending.error
+    if (e instanceof ApiError && e.status === 404) {
+      return (
+        <>
+          <Result ok={false} title="Code not found" text="No device is waiting with this code. Check it against your terminal, or run aihead login again for a new one." />
+          <Button variant="outline" className="mt-4 w-full" onClick={() => window.location.assign('/activate')}>Enter a different code</Button>
+        </>
+      )
+    }
+    const network = !(e instanceof ApiError)
     return (
       <>
-        <Result ok={false} title="Code not found" text="Check the code in your terminal. Codes expire after a few minutes; run aihead login again for a new one." />
-        <Button variant="outline" className="mt-4 w-full" onClick={() => window.location.assign('/activate')}>Enter a different code</Button>
+        <Result
+          ok={false}
+          title={network ? "Couldn't reach the hub" : "Couldn't check the code"}
+          text={network ? 'Check your connection and try again.' : e.message}
+        />
+        <Button variant="outline" className="mt-4 w-full" disabled={pending.isFetching} onClick={() => pending.refetch()}>Try again</Button>
       </>
     )
   }
   const p = pending.data
   if (p.status !== 'pending') {
-    const text = p.status === 'expired' ? 'This code has expired. Run aihead login again.' : `This code was already ${p.status}.`
-    return <Result ok={false} title="Code is no longer pending" text={text} />
+    const used = {
+      expired: ['Code expired', 'This code has expired. Run aihead login again for a new one.'],
+      approved: ['Code already used', 'This code was already approved. The device is connected or connecting.'],
+      denied: ['Code already used', 'This code was already denied. Run aihead login again to start over.'],
+    }[p.status] ?? ['Code is no longer pending', `This code is ${p.status}. Run aihead login again.`]
+    return <Result ok={false} title={used[0]} text={used[1]} />
   }
 
   const deviceName = name ?? p.relinkDevice?.name ?? p.hostname
@@ -132,6 +150,7 @@ function Decision({ code }: { code: string }) {
             <p className="text-xs text-muted-foreground">A profile is a reusable set of skills and MCP servers.</p>
           </div>
         )}
+        {profiles.isError && <p role="alert" className="text-xs text-destructive">Couldn't load profiles ({profiles.error.message}). You can still approve without one.</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex gap-2">
           <Button

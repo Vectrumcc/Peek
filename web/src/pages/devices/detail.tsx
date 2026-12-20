@@ -189,7 +189,7 @@ export default function DeviceDetailPage() {
       <section className="mb-8">
         <h2 className="mb-1 text-sm font-semibold">Assignments</h2>
         <p className="mb-3 text-xs text-muted-foreground">Inherit follows the profile. On and Off override it for this device.</p>
-        <AssignmentMatrix scope="device" scopeId={id} />
+        <AssignmentMatrix scope="device" scopeId={id} profileId={d.profileId} />
       </section>
 
       <section>
