@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/johannSo/ai-head/internal/server/activity"
 	"github.com/johannSo/ai-head/internal/server/aiproxy"
+	"github.com/johannSo/ai-head/internal/server/auth"
 	"github.com/johannSo/ai-head/internal/server/cliproxy"
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/deps"
@@ -52,12 +54,29 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("migrate git credentials: %w", err)
 	}
 	setupSidecar(d)
+	if code, err := auth.ServiceFor(d).InitSetupCode(context.Background()); err != nil {
+		db.SQL.Close()
+		return nil, fmt.Errorf("setup code: %w", err)
+	} else if code != "" {
+		where := cfg.PublicURL
+		if where == "" {
+			where = cfg.Addr
+			if strings.HasPrefix(where, ":") {
+				where = "localhost" + where
+			}
+			where = "http://" + where
+		}
+		log.Printf("first-run setup code: %s (enter it at %s/setup)", code, strings.TrimRight(where, "/"))
+	}
 	m := mcpgw.NewManager(d)
 	gw := mcpgw.NewGateway(d, m)
 	return &Server{Deps: d, MCP: m, Gateway: gw, handler: buildRouter(d, m, gw)}, nil
 }
 
 func (s *Server) Handler() http.Handler { return s.handler }
+
+// SetupCode is the first-run setup code ("" once the owner exists).
+func (s *Server) SetupCode() string { return auth.ServiceFor(s.Deps).SetupCode() }
 
 // setupSidecar prepares the CLIProxyAPI sidecar when AIHEAD_CLIPROXY_URL is
 // set: stored secrets, config.yaml (first start only) and the management

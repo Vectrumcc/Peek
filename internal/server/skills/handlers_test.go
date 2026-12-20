@@ -36,7 +36,7 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { ts.Close(); s.DB.SQL.Close() })
 	e := &env{t: t, s: s, ts: ts, dir: dir}
-	resp, _ := e.do("POST", "/api/setup", `{"username":"owner","password":"supersecret"}`, "", false)
+	resp, _ := e.do("POST", "/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`, "", false)
 	for _, c := range resp.Cookies() {
 		if c.Name == "aihead_session" {
 			e.cookie = c

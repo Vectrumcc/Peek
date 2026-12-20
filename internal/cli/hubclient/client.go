@@ -182,6 +182,8 @@ type DeviceCodeInfo struct {
 	Arch       string             `json:"arch,omitempty"`
 	CLIVersion string             `json:"cliVersion,omitempty"`
 	Harnesses  []protocol.Harness `json:"harnesses,omitempty"`
+	// PreviousToken re-links the existing device of an earlier login.
+	PreviousToken string `json:"previousToken,omitempty"`
 }
 
 // DeviceCode starts the device flow.

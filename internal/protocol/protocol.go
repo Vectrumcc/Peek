@@ -35,6 +35,9 @@ type DeviceTokenResponse struct {
 	Token      string `json:"token,omitempty"`
 	DeviceID   string `json:"deviceId,omitempty"`
 	DeviceName string `json:"deviceName,omitempty"`
+	// Relinked is true when the token belongs to an existing device that was
+	// reconnected instead of a new one.
+	Relinked bool `json:"relinked,omitempty"`
 }
 
 type DesiredState struct {

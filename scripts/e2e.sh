@@ -56,7 +56,9 @@ check "hub container healthy" test "$(dc ps --format '{{.Health}}' aihead)" = he
 check "GET /api/version" curl -fsS "$HUB/api/version"
 
 echo "== owner, skill, MCP"
-api POST /api/setup '{"username":"owner","password":"e2e-password-123"}' >/dev/null
+SETUP_CODE=$(dc logs aihead 2>&1 | grep -o 'first-run setup code: [A-Z]*-[A-Z]*' | tail -1 | awk '{print $NF}')
+check "setup code in hub log" test -n "$SETUP_CODE"
+api POST /api/setup "{\"username\":\"owner\",\"password\":\"e2e-password-123\",\"setupCode\":\"$SETUP_CODE\"}" >/dev/null
 SKILL=e2e-skill        # assigned to claude-code, codex and opencode
 SKILL_OC=e2e-oc-only   # assigned to opencode only
 MCP=e2e-mcp

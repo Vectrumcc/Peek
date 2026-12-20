@@ -5,11 +5,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
 	"github.com/johannSo/ai-head/internal/server"
 )
+
+// setupCodes maps a test server URL to its first-run setup code.
+var setupCodes sync.Map
+
+// setupBody is creds plus the server's setup code.
+func setupBody(ts *httptest.Server) string {
+	c, _ := setupCodes.Load(ts.URL)
+	return creds2(c.(string))
+}
 
 func newSrv(t *testing.T) *httptest.Server {
 	t.Helper()
@@ -21,6 +31,7 @@ func newSrv(t *testing.T) *httptest.Server {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())
+	setupCodes.Store(ts.URL, s.SetupCode())
 	t.Cleanup(func() { ts.Close(); s.DB.SQL.Close() })
 	return ts
 }
@@ -62,10 +73,10 @@ func TestSetupOnlyOnce(t *testing.T) {
 	if !strings.Contains(b, `"needsSetup":true`) {
 		t.Fatalf("status = %s", b)
 	}
-	if r, _ := do(t, "POST", ts.URL+"/api/setup", creds, nil); r.StatusCode != 201 {
+	if r, _ := do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil); r.StatusCode != 201 {
 		t.Fatalf("first setup = %d", r.StatusCode)
 	}
-	if r, _ := do(t, "POST", ts.URL+"/api/setup", creds, nil); r.StatusCode != 409 {
+	if r, _ := do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil); r.StatusCode != 409 {
 		t.Fatalf("second setup = %d, want 409", r.StatusCode)
 	}
 	_, b = do(t, "GET", ts.URL+"/api/setup/status", "", nil)
@@ -76,14 +87,14 @@ func TestSetupOnlyOnce(t *testing.T) {
 
 func TestSetupShortPassword(t *testing.T) {
 	ts := newSrv(t)
-	if r, _ := do(t, "POST", ts.URL+"/api/setup", `{"username":"o","password":"short"}`, nil); r.StatusCode != 400 {
+	if r, _ := do(t, "POST", ts.URL+"/api/setup", `{"username":"o","password":"short","setupCode":"`+code0(ts)+`"}`, nil); r.StatusCode != 400 {
 		t.Fatalf("got %d", r.StatusCode)
 	}
 }
 
 func TestLoginLogoutMe(t *testing.T) {
 	ts := newSrv(t)
-	do(t, "POST", ts.URL+"/api/setup", creds, nil)
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
 	if r, _ := do(t, "GET", ts.URL+"/api/auth/me", "", nil); r.StatusCode != 401 {
 		t.Fatalf("me without cookie = %d", r.StatusCode)
 	}
@@ -112,7 +123,7 @@ func TestLoginLogoutMe(t *testing.T) {
 
 func TestSecureCookieBehindProxy(t *testing.T) {
 	ts := newSrv(t)
-	do(t, "POST", ts.URL+"/api/setup", creds, nil)
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
 	resp, _ := do(t, "POST", ts.URL+"/api/auth/login", creds, map[string]string{"X-Forwarded-Proto": "https"})
 	if c := sessionCookie(resp); c == nil || !c.Secure {
 		t.Fatalf("cookie not secure: %+v", c)
@@ -121,7 +132,7 @@ func TestSecureCookieBehindProxy(t *testing.T) {
 
 func TestWrongPassword401(t *testing.T) {
 	ts := newSrv(t)
-	do(t, "POST", ts.URL+"/api/setup", creds, nil)
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
 	r, b := do(t, "POST", ts.URL+"/api/auth/login", `{"username":"owner","password":"nope-nope"}`, nil)
 	if r.StatusCode != 401 || !strings.Contains(b, `"error"`) {
 		t.Fatalf("got %d %s", r.StatusCode, b)
@@ -133,7 +144,7 @@ func TestWrongPassword401(t *testing.T) {
 
 func TestCSRFHeaderRequired(t *testing.T) {
 	ts := newSrv(t)
-	do(t, "POST", ts.URL+"/api/setup", creds, nil)
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
 	resp, _ := do(t, "POST", ts.URL+"/api/auth/login", creds, nil)
 	c := sessionCookie(resp)
 	if r, _ := do(t, "POST", ts.URL+"/api/auth/logout", "", nil, c); r.StatusCode != 403 {
@@ -146,7 +157,7 @@ func TestCSRFHeaderRequired(t *testing.T) {
 
 func TestChangePassword(t *testing.T) {
 	ts := newSrv(t)
-	do(t, "POST", ts.URL+"/api/setup", creds, nil)
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
 	resp, _ := do(t, "POST", ts.URL+"/api/auth/login", creds, nil)
 	c := sessionCookie(resp)
 	if r, _ := do(t, "POST", ts.URL+"/api/auth/password", `{"currentPassword":"wrongwrong","newPassword":"anotherpass"}`, xrw, c); r.StatusCode != 403 {
@@ -165,7 +176,7 @@ func TestChangePassword(t *testing.T) {
 
 func TestLoginRateLimit(t *testing.T) {
 	ts := newSrv(t)
-	do(t, "POST", ts.URL+"/api/setup", creds, nil)
+	do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil)
 	bad := `{"username":"owner","password":"wrongwrong"}`
 	for i := 0; i < 10; i++ {
 		if r, _ := do(t, "POST", ts.URL+"/api/auth/login", bad, nil); r.StatusCode != 401 {
@@ -224,4 +235,63 @@ func TestSPAStaticAssetImmutable(t *testing.T) {
 	if rec.Body.String() != "console.log(1)" || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("asset: %q %v", rec.Body.String(), rec.Header())
 	}
+}
+
+func TestSetupRequiresCode(t *testing.T) {
+	ts := newSrv(t)
+	c, _ := setupCodes.Load(ts.URL)
+	code := c.(string)
+	if len(code) != 9 || code[4] != '-' {
+		t.Fatalf("code %q", code)
+	}
+	_, b := do(t, "GET", ts.URL+"/api/setup/status", "", nil)
+	if !strings.Contains(b, `"needsSetup":true`) || !strings.Contains(b, `"codeRequired":true`) {
+		t.Fatalf("status = %s", b)
+	}
+	for name, body := range map[string]string{
+		"missing": creds2(""),
+		"wrong":   creds2("BBBB-BBBB"),
+	} {
+		r, b := do(t, "POST", ts.URL+"/api/setup", body, nil)
+		if r.StatusCode != 403 || !strings.Contains(b, "invalid setup code") {
+			t.Fatalf("%s: %d %s", name, r.StatusCode, b)
+		}
+	}
+	// hyphenless, lowercase is accepted
+	hyphenless := strings.ToLower(strings.ReplaceAll(code, "-", ""))
+	if r, b := do(t, "POST", ts.URL+"/api/setup", creds2(hyphenless), nil); r.StatusCode != 201 {
+		t.Fatalf("right code = %d %s", r.StatusCode, b)
+	}
+}
+
+func TestSetupRightCodeWithHyphen(t *testing.T) {
+	ts := newSrv(t)
+	if r, b := do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil); r.StatusCode != 201 {
+		t.Fatalf("setup = %d %s", r.StatusCode, b)
+	}
+}
+
+func TestSetupCodeLimiter(t *testing.T) {
+	ts := newSrv(t)
+	for i := 0; i < 5; i++ {
+		if r, _ := do(t, "POST", ts.URL+"/api/setup", creds2("BBBB-BBBB"), nil); r.StatusCode != 403 {
+			t.Fatalf("attempt %d = %d", i, r.StatusCode)
+		}
+	}
+	if r, _ := do(t, "POST", ts.URL+"/api/setup", creds2("BBBB-BBBB"), nil); r.StatusCode != 429 {
+		t.Fatalf("6th wrong = %d, want 429", r.StatusCode)
+	}
+	// even the right code is refused while limited
+	if r, _ := do(t, "POST", ts.URL+"/api/setup", setupBody(ts), nil); r.StatusCode != 429 {
+		t.Fatalf("right code while limited = %d", r.StatusCode)
+	}
+}
+
+func code0(ts *httptest.Server) string {
+	c, _ := setupCodes.Load(ts.URL)
+	return c.(string)
+}
+
+func creds2(code string) string {
+	return `{"username":"owner","password":"supersecret","setupCode":"` + code + `"}`
 }

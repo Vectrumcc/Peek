@@ -199,23 +199,51 @@ func TestLoginToleratesTransientPollErrors(t *testing.T) {
 	}
 }
 
-func TestReloginWarnsAboutOldDevice(t *testing.T) {
+func TestLoginSendsPreviousToken(t *testing.T) {
 	isolate(t)
-	srv, _, _ := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "aih_dev_new", DeviceID: "d2", DeviceName: "laptop-2"})
-	run := func() string {
+	srv, _, codeBody := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "aih_dev_new", DeviceID: "d1", DeviceName: "old-box", Relinked: true})
+	run := func(server string) string {
 		var out bytes.Buffer
-		if err := Run(context.Background(), Options{Server: srv.URL}, Deps{Out: &out, PollEvery: 10 * time.Millisecond}); err != nil {
+		if err := Run(context.Background(), Options{Server: server}, Deps{Out: &out, PollEvery: 10 * time.Millisecond}); err != nil {
 			t.Fatal(err)
 		}
 		return out.String()
 	}
-	if s := run(); strings.Contains(s, "already logged in") {
-		t.Fatalf("first login warned:\n%s", s)
+	// first login: nothing to send
+	run(srv.URL)
+	if _, ok := codeBody.Load().(map[string]any)["previousToken"]; ok {
+		t.Fatalf("first login sent a previous token: %v", codeBody.Load())
 	}
 	if err := config.Save(config.Config{Server: srv.URL, Token: "aih_dev_old", DeviceID: "d1", DeviceName: "old-box"}); err != nil {
 		t.Fatal(err)
 	}
-	if s := run(); !strings.Contains(s, "registers a new device") || !strings.Contains(s, `delete the old one (old-box)`) {
+	s := run(srv.URL)
+	if got := codeBody.Load().(map[string]any)["previousToken"]; got != "aih_dev_old" {
+		t.Fatalf("previousToken = %v", got)
+	}
+	if !strings.Contains(s, `Reconnected as existing device "old-box"`) || strings.Contains(s, "already logged in") {
 		t.Fatalf("re-login output:\n%s", s)
+	}
+	cfg, _ := config.Load()
+	if cfg.Token != "aih_dev_new" || cfg.DeviceID != "d1" {
+		t.Fatalf("config = %+v", cfg)
+	}
+}
+
+func TestLoginOtherServerDoesNotSendPreviousToken(t *testing.T) {
+	isolate(t)
+	srv, _, codeBody := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "aih_dev_new", DeviceID: "d9", DeviceName: "n"})
+	if err := config.Save(config.Config{Server: "http://other.example:8080", Token: "aih_dev_old", DeviceID: "d1", DeviceName: "old-box"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := Run(context.Background(), Options{Server: srv.URL}, Deps{Out: &out, PollEvery: 10 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := codeBody.Load().(map[string]any)["previousToken"]; ok {
+		t.Fatalf("token sent to a different hub: %v", codeBody.Load())
+	}
+	if strings.Contains(out.String(), "Reconnected") {
+		t.Fatalf("out = %s", out.String())
 	}
 }

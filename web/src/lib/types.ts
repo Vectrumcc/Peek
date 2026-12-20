@@ -7,6 +7,7 @@ export interface User {
 
 export interface SetupStatus {
   needsSetup: boolean
+  codeRequired: boolean
 }
 
 export interface VersionInfo {
@@ -31,6 +32,7 @@ export interface PendingDevice {
   arch: string
   harnesses: string[]
   expiresAt: number
+  relinkDevice: { id: string; name: string } | null
 }
 
 export interface ApproveRequest {

@@ -3,6 +3,7 @@ package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"net"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/johannSo/ai-head/internal/server/crypto"
 	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/ai-head/internal/server/devices"
 	"github.com/johannSo/ai-head/internal/server/httpx"
 	"github.com/johannSo/ai-head/internal/server/store"
 )
@@ -26,6 +28,7 @@ const (
 	SessionTTL      = 30 * 24 * time.Hour
 	MinPasswordLen  = 8
 	maxLoginFails   = 10
+	maxSetupFails   = 5
 	loginFailWindow = time.Minute
 )
 
@@ -34,6 +37,7 @@ var (
 	ErrBadCredentials = errors.New("invalid username or password")
 	ErrWeakPassword   = errors.New("password must be at least 8 characters")
 	ErrRateLimited    = errors.New("too many failed attempts")
+	ErrBadSetupCode   = errors.New("invalid setup code")
 )
 
 type User struct {
@@ -43,11 +47,54 @@ type User struct {
 
 type Service struct {
 	db *store.DB
-	rl *limiter
+	rl *limiter // failed logins
+	sl *limiter // failed setup codes
+
+	codeMu    sync.Mutex
+	setupCode string // XXXX-XXXX; empty once setup is done or not generated
 }
 
 func NewService(db *store.DB) *Service {
-	return &Service{db: db, rl: &limiter{fails: map[string][]time.Time{}}}
+	return &Service{db: db,
+		rl: &limiter{fails: map[string][]time.Time{}, max: maxLoginFails},
+		sl: &limiter{fails: map[string][]time.Time{}, max: maxSetupFails}}
+}
+
+// InitSetupCode generates the first-run setup code if no owner exists yet and
+// returns it ("" when setup is already done). Calling it again keeps the code.
+func (s *Service) InitSetupCode(ctx context.Context) (string, error) {
+	need, err := s.NeedsSetup(ctx)
+	if err != nil || !need {
+		return "", err
+	}
+	s.codeMu.Lock()
+	defer s.codeMu.Unlock()
+	if s.setupCode == "" {
+		if s.setupCode, err = devices.NewUserCode(); err != nil {
+			s.setupCode = ""
+			return "", err
+		}
+	}
+	return s.setupCode, nil
+}
+
+// SetupCode is the current in-memory setup code ("" if none).
+func (s *Service) SetupCode() string {
+	s.codeMu.Lock()
+	defer s.codeMu.Unlock()
+	return s.setupCode
+}
+
+func normalizeSetupCode(c string) string {
+	return strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(c)))
+}
+
+func (s *Service) checkSetupCode(given string) bool {
+	want := normalizeSetupCode(s.SetupCode())
+	if want == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(want), []byte(normalizeSetupCode(given))) == 1
 }
 
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy"), bcrypt.DefaultCost)
@@ -82,6 +129,9 @@ func (s *Service) Setup(ctx context.Context, user, pass string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrSetupDone
 	}
+	s.codeMu.Lock()
+	s.setupCode = ""
+	s.codeMu.Unlock()
 	return nil
 }
 
@@ -156,10 +206,11 @@ func (s *Service) ChangePassword(ctx context.Context, userID, keepToken, current
 	return err
 }
 
-// limiter counts failed logins per IP in a sliding one-minute window.
+// limiter counts failures per IP in a sliding one-minute window.
 type limiter struct {
 	mu    sync.Mutex
 	fails map[string][]time.Time
+	max   int
 }
 
 func (l *limiter) prune(ip string, now time.Time) []time.Time {
@@ -180,7 +231,7 @@ func (l *limiter) prune(ip string, now time.Time) []time.Time {
 func (l *limiter) blocked(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.prune(ip, time.Now())) >= maxLoginFails
+	return len(l.prune(ip, time.Now())) >= l.max
 }
 
 func (l *limiter) fail(ip string) {
@@ -259,12 +310,31 @@ func MountPublic(r chi.Router, d *deps.Deps) {
 			httpx.Error(w, 500, "internal error")
 			return
 		}
-		httpx.JSON(w, 200, map[string]bool{"needsSetup": need})
+		httpx.JSON(w, 200, map[string]bool{"needsSetup": need, "codeRequired": true})
 	})
 	r.Post("/api/setup", func(w http.ResponseWriter, req *http.Request) {
-		var c credentials
-		if err := httpx.Decode(req, &c); err != nil {
+		ip := ClientIP(req, d.Cfg.TrustedProxies)
+		if svc.sl.blocked(ip) {
+			w.Header().Set("Retry-After", "60")
+			httpx.Error(w, 429, ErrRateLimited.Error())
+			return
+		}
+		var b struct {
+			credentials
+			SetupCode string `json:"setupCode"`
+		}
+		if err := httpx.Decode(req, &b); err != nil {
 			httpx.Error(w, 400, "invalid request body")
+			return
+		}
+		c := b.credentials
+		if need, err := svc.NeedsSetup(req.Context()); err == nil && !need {
+			httpx.Error(w, 409, ErrSetupDone.Error())
+			return
+		}
+		if !svc.checkSetupCode(b.SetupCode) {
+			svc.sl.fail(ip)
+			httpx.Error(w, 403, ErrBadSetupCode.Error())
 			return
 		}
 		switch err := svc.Setup(req.Context(), c.Username, c.Password); {
@@ -356,6 +426,9 @@ var (
 	svcMu sync.Mutex
 	svcs  = map[*deps.Deps]*Service{}
 )
+
+// ServiceFor returns the shared auth Service of d.
+func ServiceFor(d *deps.Deps) *Service { return serviceFor(d) }
 
 func serviceFor(d *deps.Deps) *Service {
 	svcMu.Lock()

@@ -32,7 +32,7 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { ts.Close(); s.DB.SQL.Close() })
 	e := &env{t: t, s: s, ts: ts}
-	resp, _ := e.do("POST", "/api/setup", `{"username":"owner","password":"supersecret"}`, nil, false)
+	resp, _ := e.do("POST", "/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`, nil, false)
 	for _, c := range resp.Cookies() {
 		if c.Name == "aihead_session" {
 			e.cookie = c
@@ -267,5 +267,123 @@ func TestDeviceRoutesRequireSession(t *testing.T) {
 	}
 	if r, _ := e.do("POST", "/api/device/approve", `{}`, nil, false); r.StatusCode != 401 {
 		t.Fatalf("approve = %d", r.StatusCode)
+	}
+}
+
+func (e *env) requestRelinkCode(prev string) protocol.DeviceCodeResponse {
+	e.t.Helper()
+	resp, b := e.do("POST", "/api/device/code", `{"hostname":"box2","os":"linux","arch":"arm64","cliVersion":"2.0.0","harnesses":["codex"],"previousToken":"`+prev+`"}`, nil, false)
+	if resp.StatusCode != 200 {
+		e.t.Fatalf("code = %d %s", resp.StatusCode, b)
+	}
+	var dc protocol.DeviceCodeResponse
+	json.Unmarshal([]byte(b), &dc)
+	return dc
+}
+
+func (e *env) count(q string, args ...any) int {
+	var n int
+	e.s.DB.SQL.QueryRow(q, args...).Scan(&n)
+	return n
+}
+
+func TestRelinkReusesDevice(t *testing.T) {
+	e := newEnv(t)
+	dc := e.requestCode()
+	e.approve(dc.UserCode, "laptop")
+	first := e.poll(dc.DeviceCode)
+	if first.Relinked {
+		t.Fatal("first login marked relinked")
+	}
+	if _, err := e.s.DB.SQL.Exec(`INSERT INTO assignments(id,scope_kind,scope_id,harness,item_kind,item_id,effect) VALUES('a','device',?,'codex','skill','s','include')`, first.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+
+	dc2 := e.requestRelinkCode(first.Token)
+	_, b := e.do("GET", "/api/device/pending/"+dc2.UserCode, "", nil, true)
+	var p struct {
+		RelinkDevice *struct{ ID, Name string }
+	}
+	json.Unmarshal([]byte(b), &p)
+	if p.RelinkDevice == nil || p.RelinkDevice.ID != first.DeviceID || p.RelinkDevice.Name != "laptop" {
+		t.Fatalf("pending = %s", b)
+	}
+	// a plain code reports no relink
+	_, b = e.do("GET", "/api/device/pending/"+e.requestCode().UserCode, "", nil, true)
+	if !strings.Contains(b, `"relinkDevice":null`) {
+		t.Fatalf("plain pending = %s", b)
+	}
+
+	if r := e.approve(dc2.UserCode, "laptop"); r.StatusCode != 204 {
+		t.Fatalf("approve = %d", r.StatusCode)
+	}
+	second := e.poll(dc2.DeviceCode)
+	if second.Status != "approved" || !second.Relinked || second.DeviceID != first.DeviceID || second.DeviceName != "laptop" {
+		t.Fatalf("relink resp = %+v", second)
+	}
+	if second.Token == first.Token || !strings.HasPrefix(second.Token, "aih_dev_") {
+		t.Fatalf("token not rotated: %q", second.Token)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM devices WHERE revoked=0`); n != 1 {
+		t.Fatalf("devices = %d, want 1", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM assignments WHERE scope_id=?`, first.DeviceID); n != 1 {
+		t.Fatalf("assignments = %d, want 1", n)
+	}
+	if r, _ := e.do("GET", "/api/agent/state", "", map[string]string{"Authorization": "Bearer " + first.Token}, false); r.StatusCode != 401 {
+		t.Fatalf("old token = %d, want 401", r.StatusCode)
+	}
+	if r, _ := e.do("GET", "/api/agent/state", "", map[string]string{"Authorization": "Bearer " + second.Token}, false); r.StatusCode != 200 {
+		t.Fatalf("new token = %d, want 200", r.StatusCode)
+	}
+	// machine info refreshed
+	var host, arch, ver string
+	e.s.DB.SQL.QueryRow(`SELECT hostname, arch, cli_version FROM devices WHERE id=?`, first.DeviceID).Scan(&host, &arch, &ver)
+	if host != "box2" || arch != "arm64" || ver != "2.0.0" {
+		t.Fatalf("info = %s %s %s", host, arch, ver)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM activity WHERE message='device re-linked'`); n != 1 {
+		t.Fatalf("re-link activity entries = %d", n)
+	}
+	// the code is single-use
+	if again := e.poll(dc2.DeviceCode); again.Status != "expired" {
+		t.Fatalf("second poll = %+v", again)
+	}
+}
+
+func TestRelinkRevokedTokenCreatesNew(t *testing.T) {
+	e := newEnv(t)
+	dc := e.requestCode()
+	e.approve(dc.UserCode, "laptop")
+	first := e.poll(dc.DeviceCode)
+	if r, _ := e.do("DELETE", "/api/devices/"+first.DeviceID, "", nil, true); r.StatusCode != 204 {
+		t.Fatalf("delete = %d", r.StatusCode)
+	}
+
+	dc2 := e.requestRelinkCode(first.Token)
+	_, b := e.do("GET", "/api/device/pending/"+dc2.UserCode, "", nil, true)
+	if !strings.Contains(b, `"relinkDevice":null`) {
+		t.Fatalf("pending = %s", b)
+	}
+	e.approve(dc2.UserCode, "")
+	second := e.poll(dc2.DeviceCode)
+	if second.Status != "approved" || second.Relinked || second.DeviceID == first.DeviceID {
+		t.Fatalf("resp = %+v", second)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM devices WHERE revoked=0`); n != 1 {
+		t.Fatalf("devices = %d", n)
+	}
+}
+
+func TestRelinkRenameByApprover(t *testing.T) {
+	e := newEnv(t)
+	dc := e.requestCode()
+	e.approve(dc.UserCode, "laptop")
+	first := e.poll(dc.DeviceCode)
+	dc2 := e.requestRelinkCode(first.Token)
+	e.approve(dc2.UserCode, "workstation")
+	second := e.poll(dc2.DeviceCode)
+	if second.DeviceName != "workstation" || second.DeviceID != first.DeviceID {
+		t.Fatalf("resp = %+v", second)
 	}
 }

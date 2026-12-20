@@ -43,7 +43,7 @@ func TestSettingsAPI(t *testing.T) {
 		json.Unmarshal(b, &m)
 		return resp.StatusCode, m
 	}
-	do("POST", "/api/setup", `{"username":"owner","password":"supersecret"}`)
+	do("POST", "/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`)
 
 	_, m := do("GET", "/api/settings", "")
 	if m["publicUrl"] != "" || m["gitPollMinutes"] != float64(60) || m["effectivePublicUrl"] != "http://env.example" {

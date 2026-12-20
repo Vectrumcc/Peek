@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,14 +62,6 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 			opts.CAFile = prev.CAFile
 		}
 	}
-	if prevErr == nil && prev.Token != "" {
-		name := prev.DeviceName
-		if name == "" {
-			name = prev.DeviceID
-		}
-		fmt.Fprintf(d.Out, "Note: this machine is already logged in as device %q. Logging in again registers a new device;\n"+
-			"delete the old one (%s) on the hub's Devices page afterwards.\n", name, name)
-	}
 	if opts.Server == "" {
 		return errors.New("--server is required")
 	}
@@ -87,10 +80,16 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 		harnesses = d.Detect()
 	}
 
+	// Re-login to the same hub reconnects the existing device.
+	var previousToken string
+	if prevErr == nil && prev.Token != "" && sameHub(prev.Server, server) {
+		previousToken = prev.Token
+	}
+
 	hub := hubclient.New(config.Config{Server: server, CAFile: opts.CAFile})
 	code, err := hub.DeviceCode(ctx, hubclient.DeviceCodeInfo{
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
-		CLIVersion: version.Version, Harnesses: harnesses,
+		CLIVersion: version.Version, Harnesses: harnesses, PreviousToken: previousToken,
 	})
 	if err != nil {
 		return fmt.Errorf("request device code: %w", err)
@@ -156,7 +155,11 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 			if err := config.Save(cfg); err != nil {
 				return fmt.Errorf("save config: %w", err)
 			}
-			fmt.Fprintf(d.Out, "Logged in as device %q.\n", cfg.DeviceName)
+			if resp.Relinked {
+				fmt.Fprintf(d.Out, "Reconnected as existing device %q.\n", cfg.DeviceName)
+			} else {
+				fmt.Fprintf(d.Out, "Logged in as device %q.\n", cfg.DeviceName)
+			}
 			if d.PostLogin != nil {
 				return d.PostLogin(parent, PostLoginOptions{Config: cfg, NoDaemon: opts.NoDaemon})
 			}
@@ -169,6 +172,16 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 			return fmt.Errorf("unexpected status %q from hub", resp.Status)
 		}
 	}
+}
+
+// sameHub reports whether two server URLs have the same scheme and host.
+func sameHub(a, b string) bool {
+	ua, err1 := url.Parse(hubclient.NormalizeServer(a))
+	ub, err2 := url.Parse(hubclient.NormalizeServer(b))
+	if err1 != nil || err2 != nil || ua.Host == "" {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
 }
 
 // OpenBrowser tries xdg-open without blocking; failures are ignored. It does

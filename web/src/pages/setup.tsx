@@ -19,9 +19,10 @@ export default function SetupPage() {
       <CredentialsForm
         submitLabel="Create account"
         newPassword
-        onSubmit={async (username, password) => {
-          await api.post('/api/setup', { username, password })
-          qc.setQueryData(['setup-status'], { needsSetup: false })
+        setupCode
+        onSubmit={async (username, password, setupCode) => {
+          await api.post('/api/setup', { username, password, setupCode })
+          qc.setQueryData(['setup-status'], { needsSetup: false, codeRequired: true })
           await qc.invalidateQueries({ queryKey: ['me'] })
           navigate('/', { replace: true })
         }}

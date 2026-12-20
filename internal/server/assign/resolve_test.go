@@ -32,7 +32,7 @@ func newEnv(t *testing.T) *env {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { ts.Close(); s.DB.SQL.Close() })
 	e := &env{t: t, s: s, ts: ts}
-	req, _ := http.NewRequest("POST", ts.URL+"/api/setup", strings.NewReader(`{"username":"owner","password":"supersecret"}`))
+	req, _ := http.NewRequest("POST", ts.URL+"/api/setup", strings.NewReader(`{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

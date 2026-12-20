@@ -11,9 +11,9 @@ Created in [T3 Code](https://t3.codes).
 ## From zero to synced
 
 1. **Start the hub.** `docker compose up -d` (data lives in the `aihead-data` volume; UI on `http://<hub>:8080`).
-2. **Create your account right away.** The first visit shows the setup screen (`/setup`). There is a single owner; signup closes
-   afterwards. Until then the setup endpoint is open to anyone who can reach the port, so complete it immediately after
-   `docker compose up`.
+2. **Create your account.** Read the first-run setup code from the server log (`docker compose logs aihead`, line
+   `first-run setup code: XXXX-XXXX`), then open the setup screen (`/setup`) and enter it with your username and password.
+   There is a single owner; setup closes afterwards. The code is regenerated at each start until the owner exists.
 3. **Add MCP servers.** MCP servers page: add stdio or remote servers by hand or paste a `mcpServers` JSON block.
 4. **Add skills.** Skills page: upload a zip/tar.gz, write one inline, or import from a git repository.
 5. **Install the CLI on a machine** (Linux amd64/arm64):

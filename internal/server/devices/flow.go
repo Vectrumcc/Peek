@@ -58,6 +58,15 @@ type CodeInfo struct {
 	Arch       string   `json:"arch"`
 	CLIVersion string   `json:"cliVersion"`
 	Harnesses  []string `json:"harnesses"`
+	// PreviousToken is the device token of an earlier login on this machine;
+	// when valid, approving the code reconnects that device.
+	PreviousToken string `json:"previousToken,omitempty"`
+}
+
+// Relink names the existing device a pending code would reconnect.
+type Relink struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Pending is the JSON shape of GET /api/device/pending/{userCode}.
@@ -69,6 +78,8 @@ type Pending struct {
 	Arch      string   `json:"arch"`
 	Harnesses []string `json:"harnesses"`
 	ExpiresAt int64    `json:"expiresAt"`
+	// RelinkDevice is set when approving reconnects an existing device.
+	RelinkDevice *Relink `json:"relinkDevice"`
 }
 
 type Service struct {
@@ -93,7 +104,8 @@ func cleanHarnesses(in []string) []string {
 	return out
 }
 
-func newUserCode() (string, error) {
+// NewUserCode returns a random XXXX-XXXX code from the user-code alphabet.
+func NewUserCode() (string, error) {
 	b := make([]byte, 8)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
@@ -114,17 +126,25 @@ func (s *Service) CreateCode(ctx context.Context, info CodeInfo) (deviceCode, us
 	now := time.Now()
 	s.db.SQL.ExecContext(ctx, `DELETE FROM device_codes WHERE expires_at < ? AND device_id IS NULL`, now.Add(-24*time.Hour).UnixMilli())
 	hs, _ := json.Marshal(cleanHarnesses(info.Harnesses))
+	var relink any
+	if info.PreviousToken != "" {
+		if prev, err := s.Authenticate(ctx, info.PreviousToken); err == nil {
+			relink = prev.ID
+		} else if !errors.Is(err, ErrNotFound) {
+			return "", "", err
+		}
+	}
 	deviceCode = crypto.NewToken("aih_dc_")
 	for range 10 {
-		userCode, err = newUserCode()
+		userCode, err = NewUserCode()
 		if err != nil {
 			return "", "", err
 		}
 		_, err = s.db.SQL.ExecContext(ctx,
-			`INSERT INTO device_codes(device_code_hash, user_code, status, expires_at, created_at, hostname, os, arch, cli_version, harnesses)
-			 VALUES(?,?,'pending',?,?,?,?,?,?,?)`,
+			`INSERT INTO device_codes(device_code_hash, user_code, status, expires_at, created_at, hostname, os, arch, cli_version, harnesses, relink_device_id)
+			 VALUES(?,?,'pending',?,?,?,?,?,?,?,?)`,
 			crypto.HashToken(deviceCode), userCode, now.Add(CodeTTL).UnixMilli(), now.UnixMilli(),
-			info.Hostname, info.OS, info.Arch, info.CLIVersion, string(hs))
+			info.Hostname, info.OS, info.Arch, info.CLIVersion, string(hs), relink)
 		if err == nil {
 			return deviceCode, userCode, nil
 		}
@@ -141,9 +161,12 @@ func normalizeCode(c string) string { return strings.ToUpper(strings.TrimSpace(c
 func (s *Service) GetPending(ctx context.Context, userCode string) (*Pending, error) {
 	var p Pending
 	var hs string
+	var rid, rname sql.NullString
 	err := s.db.SQL.QueryRowContext(ctx,
-		`SELECT user_code, status, hostname, os, arch, harnesses, expires_at FROM device_codes WHERE user_code=?`,
-		normalizeCode(userCode)).Scan(&p.UserCode, &p.Status, &p.Hostname, &p.OS, &p.Arch, &hs, &p.ExpiresAt)
+		`SELECT c.user_code, c.status, c.hostname, c.os, c.arch, c.harnesses, c.expires_at, d.id, d.name
+		 FROM device_codes c LEFT JOIN devices d ON d.id=c.relink_device_id AND d.revoked=0
+		 WHERE c.user_code=?`,
+		normalizeCode(userCode)).Scan(&p.UserCode, &p.Status, &p.Hostname, &p.OS, &p.Arch, &hs, &p.ExpiresAt, &rid, &rname)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -158,6 +181,9 @@ func (s *Service) GetPending(ctx context.Context, userCode string) (*Pending, er
 	}
 	p.Harnesses = []string{}
 	json.Unmarshal([]byte(hs), &p.Harnesses)
+	if rid.Valid {
+		p.RelinkDevice = &Relink{ID: rid.String, Name: rname.String}
+	}
 	return &p, nil
 }
 
@@ -216,11 +242,11 @@ func (s *Service) Poll(ctx context.Context, req protocol.DeviceTokenRequest) (pr
 	expired := protocol.DeviceTokenResponse{Status: "expired"}
 	hash := crypto.HashToken(req.DeviceCode)
 	var status, name, hostname, osName, arch, cliVersion, hs string
-	var profile sql.NullString
+	var profile, relinkID sql.NullString
 	var expiresAt int64
 	err := s.db.SQL.QueryRowContext(ctx,
-		`SELECT status, name, profile_id, hostname, os, arch, cli_version, harnesses, expires_at FROM device_codes WHERE device_code_hash=?`,
-		hash).Scan(&status, &name, &profile, &hostname, &osName, &arch, &cliVersion, &hs, &expiresAt)
+		`SELECT status, name, profile_id, hostname, os, arch, cli_version, harnesses, expires_at, relink_device_id FROM device_codes WHERE device_code_hash=?`,
+		hash).Scan(&status, &name, &profile, &hostname, &osName, &arch, &cliVersion, &hs, &expiresAt, &relinkID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return expired, nil
 	}
@@ -268,6 +294,21 @@ func (s *Service) Poll(ctx context.Context, req protocol.DeviceTokenRequest) (pr
 		harnesses = cleanHarnesses(harnesses)
 	}
 	hj, _ := json.Marshal(harnesses)
+	if relinkID.Valid {
+		resp, ok, err := s.relink(ctx, tx, relinkID.String, hash, name, hostname, osName, arch, cliVersion, string(hj))
+		if err != nil {
+			return expired, err
+		}
+		if ok {
+			if err := tx.Commit(); err != nil {
+				return expired, err
+			}
+			s.activity.Add(ctx, activity.KindDevice, resp.DeviceName, "device re-linked", map[string]any{"deviceId": resp.DeviceID})
+			s.hub.Notify(resp.DeviceID)
+			return resp, nil
+		}
+		// The device is gone (revoked meanwhile): fall through to a new one.
+	}
 	if name == "" {
 		name = hostname
 	}
@@ -292,4 +333,31 @@ func (s *Service) Poll(ctx context.Context, req protocol.DeviceTokenRequest) (pr
 		return expired, err
 	}
 	return protocol.DeviceTokenResponse{Status: "approved", Token: token, DeviceID: id, DeviceName: name}, nil
+}
+
+// relink rotates the token of an existing device and refreshes its machine
+// info. The name changes only if the approver entered one. ok is false when
+// the device no longer exists.
+func (s *Service) relink(ctx context.Context, tx *sql.Tx, id, codeHash, name, hostname, osName, arch, cliVersion, harnesses string) (protocol.DeviceTokenResponse, bool, error) {
+	var cur string
+	err := tx.QueryRowContext(ctx, `SELECT name FROM devices WHERE id=? AND revoked=0`, id).Scan(&cur)
+	if errors.Is(err, sql.ErrNoRows) {
+		return protocol.DeviceTokenResponse{}, false, nil
+	}
+	if err != nil {
+		return protocol.DeviceTokenResponse{}, false, err
+	}
+	if name == "" {
+		name = cur
+	}
+	token := crypto.NewToken("aih_dev_")
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE devices SET token_hash=?, name=?, hostname=?, os=?, arch=?, cli_version=?, harnesses=? WHERE id=?`,
+		crypto.HashToken(token), name, hostname, osName, arch, cliVersion, harnesses, id); err != nil {
+		return protocol.DeviceTokenResponse{}, false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE device_codes SET device_id=? WHERE device_code_hash=?`, id, codeHash); err != nil {
+		return protocol.DeviceTokenResponse{}, false, err
+	}
+	return protocol.DeviceTokenResponse{Status: "approved", Token: token, DeviceID: id, DeviceName: name, Relinked: true}, true, nil
 }

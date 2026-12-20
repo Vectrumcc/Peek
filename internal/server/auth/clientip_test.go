@@ -46,7 +46,7 @@ func TestLoginRateLimitPerClientBehindTrustedProxy(t *testing.T) {
 	}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { ts.Close(); s.DB.SQL.Close() })
-	do(t, "POST", ts.URL+"/api/setup", creds, nil)
+	do(t, "POST", ts.URL+"/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`, nil)
 	bad := `{"username":"owner","password":"wrongwrong"}`
 	attacker := map[string]string{"X-Forwarded-For": "198.51.100.7"}
 	for i := 0; i < 11; i++ {

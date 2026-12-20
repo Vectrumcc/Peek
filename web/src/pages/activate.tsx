@@ -93,7 +93,7 @@ function Decision({ code }: { code: string }) {
     return <Result ok={false} title="Code is no longer pending" text={text} />
   }
 
-  const deviceName = name ?? p.hostname
+  const deviceName = name ?? p.relinkDevice?.name ?? p.hostname
   const error = (approve.error ?? deny.error)?.message
   const busy = approve.isPending || deny.isPending
 
@@ -101,6 +101,11 @@ function Decision({ code }: { code: string }) {
     <>
       <h1 className="mb-1 text-xl font-semibold tracking-tight">Approve this device?</h1>
       <p className="mb-5 text-sm text-muted-foreground">A machine is asking to join your hub with code <span className="font-mono text-foreground">{p.userCode}</span>.</p>
+      {p.relinkDevice && (
+        <p className="mb-4 rounded-md border border-primary/30 bg-primary/5 p-3 text-sm">
+          This will reconnect the existing device <span className="font-medium">{p.relinkDevice.name}</span> (its assignments are kept).
+        </p>
+      )}
       <dl className="mb-5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-md border bg-muted/50 p-3 text-sm">
         <dt className="text-muted-foreground">Hostname</dt>
         <dd className="font-mono">{p.hostname || 'unknown'}</dd>
@@ -114,17 +119,19 @@ function Decision({ code }: { code: string }) {
           <Label htmlFor="device-name">Device name</Label>
           <Input id="device-name" value={deviceName} onChange={(e) => setName(e.target.value)} />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="profile">Profile</Label>
-          <Select value={profile} onValueChange={setProfile}>
-            <SelectTrigger id="profile" className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_PROFILE}>No profile</SelectItem>
-              {profiles.data?.map((pr) => <SelectItem key={pr.id} value={pr.id}>{pr.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <p className="text-xs text-muted-foreground">A profile is a reusable set of skills and MCP servers.</p>
-        </div>
+        {!p.relinkDevice && (
+          <div className="space-y-1.5">
+            <Label htmlFor="profile">Profile</Label>
+            <Select value={profile} onValueChange={setProfile}>
+              <SelectTrigger id="profile" className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_PROFILE}>No profile</SelectItem>
+                {profiles.data?.map((pr) => <SelectItem key={pr.id} value={pr.id}>{pr.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">A profile is a reusable set of skills and MCP servers.</p>
+          </div>
+        )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex gap-2">
           <Button
