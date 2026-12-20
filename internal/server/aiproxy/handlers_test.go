@@ -66,43 +66,9 @@ func TestUsageAggregation(t *testing.T) {
 	}
 }
 
-func TestManagementAPI(t *testing.T) {
+func TestKeysAPI(t *testing.T) {
 	e := newEnv(t)
-	code, p, _ := e.api("POST", "/api/ai/providers", `{"name":"OpenAI","kind":"openai","apiKey":"sk-secret"}`)
-	if code != 201 || p["apiKey"] != Masked || p["enabled"] != true || p["priority"].(float64) != 100 {
-		t.Fatalf("%d %v", code, p)
-	}
-	id := p["id"].(string)
-	if c, _, _ := e.api("POST", "/api/ai/providers", `{"name":"x","kind":"gemini"}`); c != 400 {
-		t.Fatalf("kind validation: %d", c)
-	}
-	// PATCH with the mask keeps the stored key; a new value replaces it.
-	e.api("PATCH", "/api/ai/providers/"+id, `{"apiKey":"••••","priority":5}`)
-	var enc string
-	e.d.DB.SQL.QueryRow(`SELECT api_key_enc FROM ai_providers WHERE id=?`, id).Scan(&enc)
-	if b, _ := e.d.Box.Open(enc); string(b) != "sk-secret" {
-		t.Fatalf("key changed: %q", b)
-	}
-	e.api("PATCH", "/api/ai/providers/"+id, `{"apiKey":"sk-new"}`)
-	e.d.DB.SQL.QueryRow(`SELECT api_key_enc FROM ai_providers WHERE id=?`, id).Scan(&enc)
-	if b, _ := e.d.Box.Open(enc); string(b) != "sk-new" {
-		t.Fatalf("key not replaced: %q", b)
-	}
-
-	if c, _, _ := e.api("POST", "/api/ai/models", `{"providerId":"`+id+`","model":""}`); c != 400 {
-		t.Fatalf("empty model: %d", c)
-	}
-	code, m, _ := e.api("POST", "/api/ai/models", `{"providerId":"`+id+`","model":"gpt-5","alias":"g","inputPrice":1.5}`)
-	if code != 201 || m["inputPrice"].(float64) != 1.5 {
-		t.Fatalf("%d %v", code, m)
-	}
-	_, _, l := e.api("GET", "/api/ai/models?providerId="+id, "")
-	_, _, other := e.api("GET", "/api/ai/models?providerId=nope", "")
-	if len(l) != 1 || len(other) != 0 {
-		t.Fatalf("%v %v", l, other)
-	}
-
-	// Keys: secret shown once, prefix listed, device key present.
+	// Secret shown once, prefix listed, device key present.
 	code, k, _ := e.api("POST", "/api/ai/keys", `{"name":"ci"}`)
 	key := k["key"].(string)
 	if code != 201 || !strings.HasPrefix(key, "aih_key_") {
@@ -137,14 +103,6 @@ func TestManagementAPI(t *testing.T) {
 	e.d.DB.SQL.QueryRow(`SELECT last_used_at FROM ai_keys WHERE device_id='d1'`).Scan(&last)
 	if last == nil {
 		t.Fatal("last_used_at not set")
-	}
-	if c, _, _ := e.api("DELETE", "/api/ai/providers/"+id, ""); c != 204 {
-		t.Fatal(c)
-	}
-	var n int
-	e.d.DB.SQL.QueryRow(`SELECT COUNT(*) FROM ai_models`).Scan(&n)
-	if n != 0 {
-		t.Fatal("models not cascaded")
 	}
 }
 

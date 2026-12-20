@@ -158,8 +158,6 @@ func TestDashboardCounts(t *testing.T) {
 
 func TestDashboardNoProvidersTable(t *testing.T) {
 	e := newEnv(t, "")
-	e.exec(`DROP TABLE ai_models`)
-	e.exec(`DROP TABLE ai_providers`)
 	resp, body := e.do("GET", "/api/dashboard", "")
 	if resp.StatusCode != 200 {
 		t.Fatalf("status %d: %s", resp.StatusCode, body)

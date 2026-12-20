@@ -45,7 +45,7 @@ func buildRouter(d *deps.Deps, mcpMgr *mcpgw.Manager, gw *mcpgw.Gateway) http.Ha
 		skills.Mount(s, d)
 		mcpgw.Mount(s, d, mcpMgr)
 		mcpgw.MountClients(s, d, gw)
-		aiproxy.Mount(s, d) // providers, models, keys, usage
+		aiproxy.Mount(s, d) // sidecar admin, keys, prices, usage
 		dashboard.Mount(s, d)
 		settings.Mount(s, d.Settings, d.PublicURL, d.Events.NotifyAll)
 	})

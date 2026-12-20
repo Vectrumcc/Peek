@@ -74,7 +74,7 @@ func PollUsage(ctx context.Context, d *deps.Deps) error {
 		if err != nil {
 			if err == cliproxy.ErrUnauthorized {
 				s.mu.Lock()
-				s.rejected, s.syncErr = true, "management key rejected"
+				s.rejected, s.syncErr = true, MgmtRejected
 				s.mu.Unlock()
 			}
 			return err

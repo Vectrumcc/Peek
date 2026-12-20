@@ -146,7 +146,7 @@ func TestSyncStopsOnUnauthorized(t *testing.T) {
 	if n := f.requests(); n != 1 {
 		t.Fatalf("requests=%d, want exactly 1", n)
 	}
-	if st := Status(e.d); !strings.Contains(st.Error, "management key rejected") || st.Healthy {
+	if st := Status(e.d); st.Error != MgmtRejected || st.Healthy {
 		t.Fatalf("%+v", st)
 	}
 }

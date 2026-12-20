@@ -47,15 +47,18 @@ func TestNewID(t *testing.T) {
 	}
 }
 
-func TestMigration005SeedsPricesAndKeepsV1Tables(t *testing.T) {
+func TestMigration005SeedsPrices(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.db")
 	db, err := Open(p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.SQL.Close()
-	// Re-run 005 against a DB that has ai_models rows: undo it, seed, redo.
+	// Re-run 005 against a DB that has ai_models rows: recreate the v1 tables
+	// (006 dropped them), undo 005, seed, redo.
 	for _, q := range []string{
+		`CREATE TABLE ai_providers(id TEXT PRIMARY KEY, name TEXT, kind TEXT, created_at INTEGER)`,
+		`CREATE TABLE ai_models(id TEXT PRIMARY KEY, provider_id TEXT, model TEXT, alias TEXT NOT NULL DEFAULT '', input_price REAL NOT NULL DEFAULT 0, output_price REAL NOT NULL DEFAULT 0)`,
 		`DROP INDEX idx_usage_execution`, `ALTER TABLE usage DROP COLUMN provider`,
 		`ALTER TABLE usage DROP COLUMN cache_read_tokens`, `ALTER TABLE usage DROP COLUMN cache_creation_tokens`,
 		`ALTER TABLE usage DROP COLUMN request_id`, `ALTER TABLE usage DROP COLUMN execution_id`, `DROP TABLE ai_prices`, `DROP TABLE secrets`,
@@ -82,11 +85,6 @@ func TestMigration005SeedsPricesAndKeepsV1Tables(t *testing.T) {
 	if err := db.SQL.QueryRow(`SELECT input_price, output_price FROM ai_prices WHERE model='plain'`).Scan(&in, &out); err != nil || in != 3 || out != 4 {
 		t.Fatalf("first row must win: %v %v %v", in, out, err)
 	}
-	// v1 tables remain until 006 (old code still uses them).
-	var n int
-	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM ai_providers`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("ai_providers: %d %v", n, err)
-	}
 	// execution_id uniqueness is partial; request_id may repeat (fallbacks).
 	ins := func(id string, rid, eid any) error {
 		_, err := db.SQL.Exec(`INSERT INTO usage(id,ts,request_id,execution_id) VALUES(?,1,?,?)`, id, rid, eid)
@@ -100,5 +98,22 @@ func TestMigration005SeedsPricesAndKeepsV1Tables(t *testing.T) {
 	}
 	if ins("u5", "r2", "e1") == nil {
 		t.Fatal("duplicate execution_id accepted")
+	}
+}
+
+func TestMigration006DropsV1AITables(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.SQL.Close()
+	for _, tbl := range []string{"ai_models", "ai_providers"} {
+		var n int
+		if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name=?`, tbl).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s still exists (%d, %v)", tbl, n, err)
+		}
+	}
+	if _, err := db.SQL.Exec(`SELECT 1 FROM ai_prices LIMIT 1`); err != nil {
+		t.Fatal(err)
 	}
 }

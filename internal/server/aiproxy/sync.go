@@ -44,6 +44,20 @@ type syncState struct {
 	usageMu   sync.Mutex // serialises PollUsage; guards pending
 	pending   []cliproxy.UsageRecord
 	rejected  bool // management key rejected: never contact management again
+	setupErr  string
+	adminMu   sync.Mutex // serialises read-modify-write of provider key lists
+}
+
+// MgmtRejected is shown when CLIProxyAPI answered 401/403 to the management key.
+const MgmtRejected = "CLIProxyAPI rejected the management key"
+
+// SetSetupError records why the sidecar client could not be set up at startup
+// (AIHEAD_CLIPROXY_URL was set but Secret/config writing failed).
+func SetSetupError(d *deps.Deps, msg string) {
+	s := stateOf(d)
+	s.mu.Lock()
+	s.setupErr = msg
+	s.mu.Unlock()
 }
 
 var states sync.Map // *deps.Deps -> *syncState
@@ -61,9 +75,12 @@ func Status(d *deps.Deps) SidecarStatus {
 	s := stateOf(d)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := SidecarStatus{Configured: d.AI != nil, Healthy: s.healthy && !s.rejected, LastSync: s.lastSync, AccountsCount: s.accounts}
+	st := SidecarStatus{Configured: d.AI != nil || s.setupErr != "", Healthy: s.healthy && !s.rejected, LastSync: s.lastSync, AccountsCount: s.accounts}
 	switch {
 	case d.AI == nil:
+		st.Error = s.setupErr
+	case s.rejected:
+		st.Error = MgmtRejected
 	case s.syncErr != "":
 		st.Error = s.syncErr
 	default:
@@ -108,7 +125,7 @@ func SyncKeys(ctx context.Context, d *deps.Deps) error {
 		s.syncErr, s.lastSync = "", time.Now()
 	case errors.Is(err, cliproxy.ErrUnauthorized):
 		s.rejected = true
-		s.syncErr = "management key rejected"
+		s.syncErr = MgmtRejected
 	default:
 		s.syncErr = "key sync failed: " + err.Error()
 	}
@@ -235,7 +252,7 @@ func refreshAccounts(ctx context.Context, d *deps.Deps) {
 	case err == nil:
 		s.accounts = n
 	case errors.Is(err, cliproxy.ErrUnauthorized):
-		s.rejected, s.syncErr = true, "management key rejected"
+		s.rejected, s.syncErr = true, MgmtRejected
 	}
 }
 

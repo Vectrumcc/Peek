@@ -71,15 +71,18 @@ func setupSidecar(d *deps.Deps) {
 	mgmt, err := cliproxy.Secret(ctx, d.DB, d.Box, "management_key")
 	if err != nil {
 		log.Printf("cliproxy: management key: %v", err)
+		aiproxy.SetSetupError(d, "sidecar setup failed: management key: "+err.Error())
 		return
 	}
 	internal, err := cliproxy.Secret(ctx, d.DB, d.Box, "internal_key")
 	if err != nil {
 		log.Printf("cliproxy: internal key: %v", err)
+		aiproxy.SetSetupError(d, "sidecar setup failed: internal key: "+err.Error())
 		return
 	}
 	if _, err := cliproxy.WriteConfigIfMissing(d.Cfg.CLIProxyDir, mgmt, internal); err != nil {
 		log.Printf("cliproxy: write config in %s: %v", d.Cfg.CLIProxyDir, err)
+		aiproxy.SetSetupError(d, "sidecar setup failed: write config: "+err.Error())
 		return
 	}
 	d.AI = cliproxy.New(d.Cfg.CLIProxyURL, mgmt, nil)

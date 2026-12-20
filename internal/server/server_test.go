@@ -5,12 +5,14 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/johannSo/ai-head/internal/server"
+	"github.com/johannSo/ai-head/internal/server/aiproxy"
 	"github.com/johannSo/ai-head/internal/server/crypto"
 )
 
@@ -56,5 +58,24 @@ func TestShutdownEndsDeviceStreamsPromptly(t *testing.T) {
 		}
 	case <-time.After(8 * time.Second):
 		t.Fatal("shutdown stalled with a connected device")
+	}
+}
+
+func TestSidecarSetupFailureIsReported(t *testing.T) {
+	dir := t.TempDir()
+	blocker := dir + "/file"
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// CLIProxyDir below a regular file: writing config.yaml must fail.
+	s, err := server.New(server.Config{DataDir: dir + "/data", CLIProxyURL: "http://127.0.0.1:1", CLIProxyDir: blocker + "/sub",
+		DistFS: fstest.MapFS{"index.html": {Data: []byte("spa")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.SQL.Close()
+	st := aiproxy.Status(s.Deps)
+	if !st.Configured || st.Healthy || !strings.HasPrefix(st.Error, "sidecar setup failed") {
+		t.Fatalf("%+v", st)
 	}
 }
