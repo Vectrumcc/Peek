@@ -62,7 +62,7 @@ export function McpForm({ initial, submitLabel, pending, onSubmit }: { initial?:
       url: stdio ? '' : url.trim(),
       headers: stdio || authKind !== 'headers' ? {} : fromRows(headers),
       auth: authKind,
-      ...(oauth && { oauthClientId: clientId.trim(), oauthClientSecret: clientId.trim() ? clientSecret : '', oauthScopes: scopes }),
+      ...(oauth && { oauthClientId: clientId.trim(), oauthClientSecret: !clientId.trim() || (clientSecret === MASK && clientId.trim() !== (initial?.oauth?.clientId ?? '')) ? '' : clientSecret, oauthScopes: scopes }),
     })
   }
 

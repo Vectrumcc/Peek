@@ -13,7 +13,7 @@ import type { McpServer } from '@/lib/types'
 
 const STATUS = {
   connected: { status: 'ok', label: 'Connected' },
-  needs_reauth: { status: 'warn', label: 'Needs sign-in' },
+  needs_reauth: { status: 'warn', label: 'Sign-in needed' },
   disconnected: { status: 'idle', label: 'Not connected' },
 } as const
 
