@@ -24,8 +24,9 @@ const (
 	MaxFiles      = 2000
 )
 
-// File is one file of a skill; Mode carries only the executable bit
-// (normalised to 0644 / 0755 by Pack and Unpack).
+// File is one file of a skill. Only Mode's executable bit is meaningful:
+// Pack writes 0755 when any executable bit is set, else 0644, and Unpack
+// returns the archive's permission bits unchanged (use Executable).
 type File struct {
 	Data []byte
 	Mode fs.FileMode

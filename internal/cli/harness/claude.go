@@ -49,6 +49,7 @@ func (c *claude) stateFile() string {
 func (c *claude) ConfigFiles() []string  { return []string{c.settingsFile(), c.stateFile()} }
 func (c *claude) MCPFiles() []string     { return []string{c.stateFile()} }
 func (c *claude) AIProxyFiles() []string { return []string{c.settingsFile()} }
+func (c *claude) MCPNeedsCLI() bool      { return true }
 
 // claudeMCP is an mcpServers entry as `claude mcp add-json` takes it.
 type claudeMCP struct {

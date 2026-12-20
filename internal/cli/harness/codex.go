@@ -51,6 +51,7 @@ func (c *codex) configFile() string     { return filepath.Join(c.home(), "config
 func (c *codex) ConfigFiles() []string  { return []string{c.configFile()} }
 func (c *codex) MCPFiles() []string     { return c.ConfigFiles() }
 func (c *codex) AIProxyFiles() []string { return c.ConfigFiles() }
+func (c *codex) MCPNeedsCLI() bool      { return false }
 
 // codexFile is config.toml split into the user's part and our model.
 type codexFile struct {

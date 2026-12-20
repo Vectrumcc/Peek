@@ -389,6 +389,11 @@ func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry, detecte
 			}
 		}
 		for _, n := range removals {
+			if !detected && a.MCPNeedsCLI() {
+				// Mirrors the real run: the harness CLI is gone too.
+				r.add(id, KindMCP, n, ActionSkipped, msgNotInstalled)
+				continue
+			}
 			r.add(id, KindMCP, n, ActionRemoved, "")
 		}
 		if !r.opts.DryRun && !slices.Equal(newOwned, owned) {
@@ -408,7 +413,9 @@ func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry, detecte
 	for _, e := range entries {
 		n := e.Name
 		switch {
-		case slices.Contains(conflicts, n):
+		case slices.Contains(conflicts, n) || slices.Contains(plan.Conflicts, n):
+			// Foreign, even when a failed write kept the adapter from
+			// reporting it: never ours.
 			r.add(id, KindMCP, n, ActionConflict, msgConflict)
 		case slices.Contains(written, n):
 			r.add(id, KindMCP, n, planned(n), "")

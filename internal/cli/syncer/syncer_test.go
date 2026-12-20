@@ -911,6 +911,13 @@ func TestUndetectedHarnessWithoutCLI(t *testing.T) {
 	// still lists our entry.
 	must(t, os.RemoveAll(filepath.Join(te.home, ".claude")))
 	te.runner.missing = true
+	o := te.opts()
+	o.DryRun = true
+	dry, err := Run(context.Background(), h.client(), te.adapters, o)
+	must(t, err)
+	if r := result(t, dry, protocol.ClaudeCode, "mcp", "aihead"); r.Action != "skipped" || r.Message != "harness not installed; entry left in config" {
+		t.Errorf("dry-run: %+v", r)
+	}
 	rep := te.sync(t, h)
 	r := result(t, rep, protocol.ClaudeCode, "mcp", "aihead")
 	if r.Action != "skipped" || r.Message != "harness not installed; entry left in config" {
@@ -952,5 +959,38 @@ func TestDryRunReadoptsCodexEntry(t *testing.T) {
 	}
 	if got := loadManifest(t, te).MCP[protocol.Codex]; !slices.Equal(got, []string{"aihead"}) {
 		t.Errorf("not re-adopted: %v", got)
+	}
+}
+
+func TestFailedWriteNeverAdoptsForeignEntry(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	ocDir := filepath.Join(te.home, ".config", "opencode")
+	ocCfg := filepath.Join(ocDir, "opencode.json")
+	user := `{"mcp":{"servers":{"aihead":{"type":"remote","url":"https://mine"}}}}`
+	must(t, os.WriteFile(ocCfg, []byte(user), 0o644))
+	other := protocol.MCPEntry{Name: "other", Type: "stdio", Command: "npx"}
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.OpenCode: {MCP: []protocol.MCPEntry{gateway, other}}})
+
+	// The write fails (read-only config dir).
+	must(t, os.Chmod(ocDir, 0o555))
+	t.Cleanup(func() { os.Chmod(ocDir, 0o755) })
+	rep := te.sync(t, h)
+	if r := result(t, rep, protocol.OpenCode, "mcp", "aihead"); r.Action != "conflict" {
+		t.Errorf("run 1 aihead: %+v", r)
+	}
+	if r := result(t, rep, protocol.OpenCode, "mcp", "other"); r.Action != "error" {
+		t.Errorf("run 1 other: %+v", r)
+	}
+	if got := loadManifest(t, te).MCP[protocol.OpenCode]; slices.Contains(got, "aihead") {
+		t.Fatalf("foreign entry adopted: %v", got)
+	}
+
+	must(t, os.Chmod(ocDir, 0o755))
+	rep = te.sync(t, h)
+	if r := result(t, rep, protocol.OpenCode, "mcp", "aihead"); r.Action != "conflict" {
+		t.Errorf("run 2 aihead: %+v", r)
+	}
+	if !strings.Contains(readFile(t, ocCfg), "https://mine") {
+		t.Error("user's entry overwritten")
 	}
 }

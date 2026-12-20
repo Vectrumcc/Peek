@@ -60,6 +60,9 @@ type Adapter interface {
 	// we set. Foreign proxy settings yield &ConflictError{Names:
 	// []string{AIProxyItem}} and are left untouched.
 	SetAIProxy(cfg *protocol.AIProxyConfig) error
+	// MCPNeedsCLI reports whether ApplyMCP runs the harness CLI (so it
+	// cannot work while the harness is not installed).
+	MCPNeedsCLI() bool
 	// PlanMCP reports what ApplyMCP(entries, owned) would do, without
 	// writing anything. It applies the same ownership rules.
 	PlanMCP(entries []protocol.MCPEntry, owned []string) (MCPPlan, error)

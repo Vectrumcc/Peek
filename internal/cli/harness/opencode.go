@@ -43,6 +43,7 @@ func (o *openCode) configFile() string {
 func (o *openCode) ConfigFiles() []string  { return []string{o.configFile()} }
 func (o *openCode) MCPFiles() []string     { return o.ConfigFiles() }
 func (o *openCode) AIProxyFiles() []string { return o.ConfigFiles() }
+func (o *openCode) MCPNeedsCLI() bool      { return false }
 
 // openCodeMCP is the v2 mcp.servers.<n> shape we write. Reading is lenient
 // (decodeOpenCodeMCP) because user entries may use fields we do not model,
