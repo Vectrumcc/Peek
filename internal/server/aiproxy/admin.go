@@ -566,8 +566,17 @@ func aliasView(al map[string][]cliproxy.Alias) map[string][]modelAlias {
 	return out
 }
 
+// aliasIn is one row of PUT /api/ai/aliases. A missing fork means true: without
+// it the alias would replace the upstream model id (reference §2.5), so
+// replacing has to be asked for with an explicit "fork": false.
+type aliasIn struct {
+	Name  string `json:"name"`
+	Alias string `json:"alias"`
+	Fork  *bool  `json:"fork"`
+}
+
 func (a *api) putAliases(w http.ResponseWriter, r *http.Request) {
-	var in map[string][]modelAlias
+	var in map[string][]aliasIn
 	if err := httpx.Decode(r, &in); err != nil {
 		httpx.Error(w, 400, err.Error())
 		return
@@ -587,7 +596,7 @@ func (a *api) putAliases(w http.ResponseWriter, r *http.Request) {
 			} else {
 				seen[k] = true
 			}
-			clean[ch] = append(clean[ch], cliproxy.Alias{Name: name, Alias: alias, Fork: x.Fork})
+			clean[ch] = append(clean[ch], cliproxy.Alias{Name: name, Alias: alias, Fork: x.Fork == nil || *x.Fork})
 		}
 	}
 	if !a.ready(w) {

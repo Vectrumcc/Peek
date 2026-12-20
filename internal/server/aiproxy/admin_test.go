@@ -310,6 +310,22 @@ func TestAliases(t *testing.T) {
 	}
 }
 
+func TestAliasesForkDefaultsToTrue(t *testing.T) {
+	e := newEnv(t)
+	f := newFakeSidecar(t)
+	e.useSidecar(f.URL)
+	code, m, _ := e.api("PUT", "/api/ai/aliases", `{"claude":[{"name":"a","alias":"x"},{"name":"b","alias":"y","fork":false},{"name":"c","alias":"z","fork":true}]}`)
+	if code != 200 {
+		t.Fatalf("%d %v", code, m)
+	}
+	code, m, _ = e.api("GET", "/api/ai/aliases", "")
+	l := m["claude"].([]any)
+	fork := func(i int) any { return l[i].(map[string]any)["fork"] }
+	if code != 200 || len(l) != 3 || fork(0) != true || fork(1) != nil || fork(2) != true {
+		t.Fatalf("%d %v", code, m)
+	}
+}
+
 func TestAliasesDuplicate400(t *testing.T) {
 	e := newEnv(t)
 	f := newFakeSidecar(t)
