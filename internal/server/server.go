@@ -114,7 +114,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	go func() { defer close(refreshed); skills.NewRefresher(s.Deps).Run(pctx) }()
 	synced := make(chan struct{})
 	go func() { defer close(synced); aiproxy.RunSync(pctx, s.Deps) }() // no-op when s.AI == nil
-	defer func() { stopPrune(); <-pruned; <-refreshed; <-synced }()
+	usaged := make(chan struct{})
+	go func() { defer close(usaged); aiproxy.RunUsage(pctx, s.Deps) }() // no-op when s.AI == nil
+	defer func() { stopPrune(); <-pruned; <-refreshed; <-synced; <-usaged }()
 	select {
 	case err := <-errc:
 		return err

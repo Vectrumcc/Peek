@@ -24,6 +24,9 @@ type SidecarStatus struct {
 	Healthy    bool      `json:"healthy"`
 	Error      string    `json:"error"`
 	LastSync   time.Time `json:"lastSync"`
+	// AccountsCount is OAuth credentials plus provider keys, refreshed by the
+	// health probe; it keeps its last value when the sidecar can't be asked.
+	AccountsCount int `json:"accountsCount"`
 }
 
 // syncState is the per-Deps sync bookkeeping. Deps is a leaf package, so the
@@ -37,6 +40,9 @@ type syncState struct {
 	healthErr string
 	syncErr   string
 	lastSync  time.Time
+	accounts  int
+	usageMu   sync.Mutex // serialises PollUsage; guards pending
+	pending   []cliproxy.UsageRecord
 	rejected  bool // management key rejected: never contact management again
 }
 
@@ -55,7 +61,7 @@ func Status(d *deps.Deps) SidecarStatus {
 	s := stateOf(d)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := SidecarStatus{Configured: d.AI != nil, Healthy: s.healthy && !s.rejected, LastSync: s.lastSync}
+	st := SidecarStatus{Configured: d.AI != nil, Healthy: s.healthy && !s.rejected, LastSync: s.lastSync, AccountsCount: s.accounts}
 	switch {
 	case d.AI == nil:
 	case s.syncErr != "":
@@ -183,6 +189,9 @@ func RunSync(ctx context.Context, d *deps.Deps) {
 			s.healthErr = "sidecar unreachable"
 		}
 		s.mu.Unlock()
+		if err == nil {
+			refreshAccounts(pctx, d)
+		}
 	}
 
 	probe()
@@ -207,4 +216,41 @@ func RunSync(ctx context.Context, d *deps.Deps) {
 			probe()
 		}
 	}
+}
+
+// refreshAccounts recounts credentials + provider keys. It never contacts
+// management after the key was rejected, and leaves the previous count on error.
+func refreshAccounts(ctx context.Context, d *deps.Deps) {
+	s := stateOf(d)
+	s.mu.Lock()
+	rejected := s.rejected
+	s.mu.Unlock()
+	if rejected {
+		return
+	}
+	n, err := countAccounts(ctx, d)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case err == nil:
+		s.accounts = n
+	case errors.Is(err, cliproxy.ErrUnauthorized):
+		s.rejected, s.syncErr = true, "management key rejected"
+	}
+}
+
+func countAccounts(ctx context.Context, d *deps.Deps) (int, error) {
+	creds, err := d.AI.ListCredentials(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := len(creds)
+	for _, kind := range []string{"claude", "codex", "gemini", "openai-compat"} {
+		keys, err := d.AI.ListProviderKeys(ctx, kind)
+		if err != nil {
+			return 0, err
+		}
+		n += len(keys)
+	}
+	return n, nil
 }

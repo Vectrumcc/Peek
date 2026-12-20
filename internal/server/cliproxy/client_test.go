@@ -358,3 +358,21 @@ func TestSecretConcurrentFirstCall(t *testing.T) {
 		}
 	}
 }
+
+func TestPopUsageUsesCompleteBreakdown(t *testing.T) {
+	body := `[{"timestamp":"2026-12-20T10:00:00Z","tokens":{"input_tokens":100,"output_tokens":3,"cache_read_tokens":40,"cache_creation_tokens":10},
+	 "token_breakdown":{"quality":"complete","input":{"total_tokens":100,"uncached_tokens":50,"cache_read_tokens":40,"cache_write_tokens":10}},
+	 "endpoint":"POST /v1/messages","execution_id":"e1"},
+	 {"timestamp":"2026-12-20T10:00:00Z","tokens":{"input_tokens":9},"token_breakdown":{"quality":"partial","input":{"uncached_tokens":1}},"execution_id":"e2"}]`
+	f := newFake(t, func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) })
+	recs, err := New(f.URL, "mk", nil).PopUsage(context.Background(), 5)
+	if err != nil || len(recs) != 2 {
+		t.Fatal(err, recs)
+	}
+	if recs[0].InputTokens != 50 || recs[0].CacheReadTokens != 40 || recs[0].CacheCreationTokens != 10 || recs[0].Endpoint != "POST /v1/messages" {
+		t.Fatalf("%+v", recs[0])
+	}
+	if recs[1].InputTokens != 9 {
+		t.Fatalf("partial breakdown must fall back: %+v", recs[1])
+	}
+}

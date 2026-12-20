@@ -424,6 +424,17 @@ type wireUsage struct {
 		CacheRead     int64 `json:"cache_read_tokens"`
 		CacheCreation int64 `json:"cache_creation_tokens"`
 	} `json:"tokens"`
+	// Breakdown is the v2 accounting block. For Claude records tokens.input_tokens
+	// semantics vary, so when quality is "complete" the breakdown is authoritative
+	// for the input / cache split (reference section 2.6).
+	Breakdown *struct {
+		Quality string `json:"quality"`
+		Input   struct {
+			Uncached   int64 `json:"uncached_tokens"`
+			CacheRead  int64 `json:"cache_read_tokens"`
+			CacheWrite int64 `json:"cache_write_tokens"`
+		} `json:"input"`
+	} `json:"token_breakdown"`
 	Failed bool `json:"failed"`
 	Fail   struct {
 		StateOnly bool `json:"state_only"`
@@ -432,6 +443,7 @@ type wireUsage struct {
 	Model       string `json:"model"`
 	Alias       string `json:"alias"`
 	APIKey      string `json:"api_key"`
+	Endpoint    string `json:"endpoint"`
 	RequestID   string `json:"request_id"`
 	ExecutionID string `json:"execution_id"`
 }
@@ -451,12 +463,16 @@ func (c *Client) PopUsage(ctx context.Context, n int) ([]UsageRecord, error) {
 		if w.Fail.StateOnly {
 			continue
 		}
-		out = append(out, UsageRecord{
+		rec := UsageRecord{
 			RequestID: w.RequestID, ExecutionID: w.ExecutionID, Provider: w.Provider, Model: w.Model, Alias: w.Alias, APIKey: w.APIKey,
-			Timestamp: w.Timestamp, LatencyMS: w.LatencyMS, Failed: w.Failed,
+			Endpoint: w.Endpoint, Timestamp: w.Timestamp, LatencyMS: w.LatencyMS, Failed: w.Failed,
 			InputTokens: w.Tokens.Input, OutputTokens: w.Tokens.Output, CacheReadTokens: w.Tokens.CacheRead,
 			CacheCreationTokens: w.Tokens.CacheCreation, ReasoningTokens: w.Tokens.Reasoning,
-		})
+		}
+		if b := w.Breakdown; b != nil && b.Quality == "complete" {
+			rec.InputTokens, rec.CacheReadTokens, rec.CacheCreationTokens = b.Input.Uncached, b.Input.CacheRead, b.Input.CacheWrite
+		}
+		out = append(out, rec)
 	}
 	return out, nil
 }

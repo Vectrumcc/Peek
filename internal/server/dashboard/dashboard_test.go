@@ -107,7 +107,6 @@ func TestDashboardCounts(t *testing.T) {
 	e.exec(`INSERT INTO skills(id,name,source_type,created_at,updated_at) VALUES('s1','sk','upload',?,?)`, now, now)
 	e.exec(`INSERT INTO mcp_servers(id,name,mode,transport,created_at,updated_at) VALUES('m1','mcp','gateway','http',?,?)`, now, now)
 	e.exec(`INSERT INTO clients(id,name,token_hash,created_at) VALUES('c1','cl','h',?)`, now)
-	e.exec(`INSERT INTO ai_providers(id,name,kind,base_url,created_at) VALUES('p1','prov','openai','http://x',?)`, now)
 	dev := func(id string, seen, syncAt any, ok any, report any) {
 		e.exec(`INSERT INTO devices(id,name,token_hash,created_at,last_seen_at,last_sync_at,last_sync_ok,last_report) VALUES(?,?,?,?,?,?,?,?)`,
 			id, "dev-"+id, "th-"+id, now, seen, syncAt, ok, report)
@@ -126,7 +125,7 @@ func TestDashboardCounts(t *testing.T) {
 	ins("u4", now-9*24*3600*1000, 100)
 
 	d := e.dashboard()
-	want := dashboard.Counts{Devices: 3, DevicesOnline: 1, Skills: 1, MCPs: 1, Clients: 1, Providers: 1}
+	want := dashboard.Counts{Devices: 3, DevicesOnline: 1, Skills: 1, MCPs: 1, Clients: 1}
 	if d.Counts != want {
 		t.Fatalf("counts %+v", d.Counts)
 	}
@@ -154,5 +153,18 @@ func TestDashboardCounts(t *testing.T) {
 	}
 	if d.Usage7d[6].Day != time.Now().UTC().Format("2006-01-02") || d.Usage7d[6].Requests != 2 {
 		t.Fatalf("last day %+v", d.Usage7d[6])
+	}
+}
+
+func TestDashboardNoProvidersTable(t *testing.T) {
+	e := newEnv(t, "")
+	e.exec(`DROP TABLE ai_models`)
+	e.exec(`DROP TABLE ai_providers`)
+	resp, body := e.do("GET", "/api/dashboard", "")
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d: %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, `"aiAccounts":0`) || strings.Contains(body, `"providers"`) {
+		t.Fatalf("body %s", body)
 	}
 }

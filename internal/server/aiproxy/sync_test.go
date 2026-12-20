@@ -2,6 +2,9 @@ package aiproxy
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -171,5 +174,30 @@ func TestStatusNotConfigured(t *testing.T) {
 	e := newEnv(t)
 	if st := Status(e.d); st.Configured || st.Healthy {
 		t.Fatalf("%+v", st)
+	}
+}
+
+func TestRefreshAccountsCounts(t *testing.T) {
+	e := newEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/credentials"):
+			io.WriteString(w, `{"files":[{"name":"a.json","provider":"claude"},{"name":"b.json","provider":"codex"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/claude-api-key"):
+			io.WriteString(w, `{"claude-api-key":[{"api-key":"k"}]}`)
+		default: // real sidecar answers each list with null when empty
+			io.WriteString(w, `{"codex-api-key":null,"gemini-api-key":null,"openai-compatibility":null}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	e.useSidecar(srv.URL)
+	refreshAccounts(context.Background(), e.d)
+	if n := Status(e.d).AccountsCount; n != 3 {
+		t.Fatalf("accounts %d, want 3", n)
+	}
+	srv.Close()
+	refreshAccounts(context.Background(), e.d)
+	if n := Status(e.d).AccountsCount; n != 3 {
+		t.Fatalf("count must survive an unreachable sidecar, got %d", n)
 	}
 }

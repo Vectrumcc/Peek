@@ -46,7 +46,7 @@ export interface Dashboard {
     skills: number
     mcps: number
     clients: number
-    providers: number
+    aiAccounts: number
   }
   recentSyncs: { deviceId: string; name: string; lastSyncAt: number; ok: boolean }[]
   syncErrors: { deviceId: string; name: string; lastSyncAt: number; message: string }[]

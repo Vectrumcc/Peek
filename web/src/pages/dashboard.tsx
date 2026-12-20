@@ -94,7 +94,7 @@ export default function DashboardPage() {
           <Tile to="/skills" label="Skills" value={d.counts.skills} />
           <Tile to="/mcp-servers" label="MCP servers" value={d.counts.mcps} />
           <Tile to="/clients" label="Clients" value={d.counts.clients} />
-          <Tile to="/ai" label="AI providers" value={d.counts.providers} />
+          <Tile to="/ai" label="AI accounts" value={d.counts.aiAccounts} />
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">

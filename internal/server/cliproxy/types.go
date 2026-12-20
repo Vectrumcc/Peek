@@ -57,6 +57,7 @@ type UsageRecord struct {
 	Model               string
 	Alias               string
 	APIKey              string
+	Endpoint            string // e.g. "POST /v1/chat/completions"
 	Timestamp           time.Time
 	LatencyMS           int64
 	Failed              bool

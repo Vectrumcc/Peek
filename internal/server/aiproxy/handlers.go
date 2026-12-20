@@ -46,6 +46,10 @@ func Mount(r chi.Router, d *deps.Deps) {
 	r.Post("/api/ai/keys", h.createKey)
 	r.Delete("/api/ai/keys/{id}", h.deleteKey)
 
+	r.Get("/api/ai/prices", h.listPrices)
+	r.Put("/api/ai/prices/{model}", h.putPrice)
+	r.Delete("/api/ai/prices/{model}", h.deletePrice)
+
 	r.Get("/api/ai/usage", h.usage)
 }
 

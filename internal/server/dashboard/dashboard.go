@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/ai-head/internal/server/aiproxy"
 	"github.com/johannSo/ai-head/internal/server/deps"
 	"github.com/johannSo/ai-head/internal/server/devices"
 	"github.com/johannSo/ai-head/internal/server/httpx"
@@ -23,7 +24,7 @@ type Counts struct {
 	Skills        int `json:"skills"`
 	MCPs          int `json:"mcps"`
 	Clients       int `json:"clients"`
-	Providers     int `json:"providers"`
+	AIAccounts    int `json:"aiAccounts"`
 }
 
 type RecentSync struct {
@@ -75,7 +76,7 @@ func Build(ctx context.Context, d *deps.Deps, publicURL string) (*Response, erro
 		return nil, err
 	}
 	resp.Counts = Counts{Devices: len(devs), Skills: count("skills"), MCPs: count("mcp_servers"),
-		Clients: count("clients"), Providers: count("ai_providers")}
+		Clients: count("clients"), AIAccounts: aiproxy.Status(d).AccountsCount}
 
 	synced := []*devices.Device{}
 	for _, dev := range devs {
