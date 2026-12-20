@@ -199,6 +199,8 @@ func (h *handlers) events(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-h.d.Events.Done(): // server shutdown
+			return
 		case <-ch:
 			if !h.deviceExists(r, dev.ID) || !send("state-changed") {
 				return

@@ -4,6 +4,7 @@ package server
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -49,12 +50,26 @@ func New(cfg Config) (*Server, error) {
 
 func (s *Server) Handler() http.Handler { return s.handler }
 
-// Run serves until ctx is cancelled, then shuts down gracefully and closes the DB.
+// Run listens on Cfg.Addr and serves until ctx is cancelled; see Serve.
 func (s *Server) Run(ctx context.Context) error {
-	srv := &http.Server{Addr: s.Cfg.Addr, Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
+	ln, err := net.Listen("tcp", s.Cfg.Addr)
+	if err != nil {
+		s.MCP.Close()
+		s.DB.SQL.Close()
+		return err
+	}
+	return s.Serve(ctx, ln)
+}
+
+// Serve serves on ln until ctx is cancelled, then shuts down gracefully and
+// closes the DB. Long-lived streams are ended on shutdown, so a clean stop
+// returns nil promptly even with connected devices.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
 	srv.RegisterOnShutdown(s.Gateway.Close) // end gateway SSE streams so Shutdown can finish
+	srv.RegisterOnShutdown(s.Events.Close)  // end device event streams
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
+	go func() { errc <- srv.Serve(ln) }()
 	defer s.DB.SQL.Close()
 	defer s.MCP.Close() // before the DB closes
 	pctx, stopPrune := context.WithCancel(ctx)

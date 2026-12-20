@@ -14,9 +14,17 @@ type Hub struct {
 	mu        sync.Mutex
 	subs      map[string]map[*sub]struct{}
 	listeners []func(deviceID string)
+	done      chan struct{}
+	closeOnce sync.Once
 }
 
-func New() *Hub { return &Hub{subs: map[string]map[*sub]struct{}{}} }
+func New() *Hub { return &Hub{subs: map[string]map[*sub]struct{}{}, done: make(chan struct{})} }
+
+// Done is closed by Close; long-lived streams end when it is.
+func (h *Hub) Done() <-chan struct{} { return h.done }
+
+// Close tells every open stream to end (server shutdown). Idempotent.
+func (h *Hub) Close() { h.closeOnce.Do(func() { close(h.done) }) }
 
 // Subscribe returns a channel receiving the device ID on each (coalesced)
 // notification, and a function that cancels the subscription.
