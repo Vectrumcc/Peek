@@ -35,13 +35,29 @@ Created in [T3 Code](https://t3.codes).
   through the hub at `/mcp` (gateway mode, tools named `<server>__<tool>`, per-tool disabling). Gateway access tokens can be
   issued for **manual clients** (Claude Desktop, Cursor, anything that speaks streamable HTTP): create a client on the MCP clients
   page, pick its servers and copy the generated snippet. The token is shown once.
-- **AI proxy**: configure providers, models and routing in the hub; machines point their harness at the hub
-  (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`) with an `aih_key_` key. Usage is tracked per day, model and device.
-  Harnesses request their own model names (including background models), so each must exist as a model or alias, or be sent
-  to a provider with **Pass through unknown models** enabled (forwarded unchanged; cost shows as $0 because no price is known).
+- **AI proxy**: sign in to your model accounts or add provider API keys under **AI**; machines point their harness at the hub
+  (`/v1/chat/completions`, `/v1/responses`, `/v1/messages`) with an `aih_key_` key. Usage is tracked per day, model and device,
+  with cost from the price table.
 - **Private git skills**: enter an access token in the import dialog (or put it in the URL). It is split off the URL, stored
   encrypted and used only for cloning.
 - **Dashboard and activity log** for devices, sync results and usage.
+
+## AI (CLIProxyAPI sidecar)
+
+The hub does not route AI traffic itself. `docker compose up -d` also starts [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)
+(`eceasy/cli-proxy-api`, pinned) as an internal service next to the hub. **CLIProxyAPI runs inside the stack; its port is never
+exposed.** The hub writes its config, keeps its client keys in sync with the keys you create, reverse-proxies `/v1/*` to it
+after checking the `aih_key_` key, and reads usage from it. If the sidecar is down, `/v1/*` answers 503 and the AI page shows its state.
+
+- **Accounts**: AI → Accounts → sign in with a provider. Open the shown link, sign in, then paste the URL you end up on back
+  into the hub (the paste step); no ports need to be reachable from the browser.
+- **API keys**: AI → API keys holds provider API keys (also used for OpenAI-compatible endpoints) and the `aih_key_` keys that
+  machines use. Device keys are created at login; you can add manual keys for other clients (shown once).
+- **Models and prices**: AI → Models lists what the sidecar serves and lets you set aliases; the price table drives cost in the usage view.
+- Any harness config stays unchanged: base URL `<hub>` (no `/v1`) plus the device key.
+
+**Upgrading from v1:** provider keys configured in v1 are not migrated; re-enter them under AI → API keys. The price table is kept,
+and devices keep working without logging in again.
 
 ## What gets written where
 
@@ -49,7 +65,7 @@ Created in [T3 Code](https://t3.codes).
 |---|---|---|---|
 | Skills | `~/.claude/skills/<name>` | `$CODEX_HOME/skills/<name>` (default `~/.codex/skills`) | `~/.config/opencode/skills/<name>` |
 | MCP servers | `claude mcp add-json --scope user` (never edits `~/.claude.json` directly) | `config.toml`, inside an `# >>> aihead managed` marker block | `opencode.jsonc` if present, else `opencode.json` (`mcp.servers`) |
-| AI proxy | `~/.claude/settings.json` `env.ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` | `model_provider = "aihead"` + `[model_providers.aihead]` | `providers.anthropic` / `providers.openai` settings |
+| AI proxy (hub `/v1`) | `~/.claude/settings.json` `env.ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` | `model_provider = "aihead"` + `[model_providers.aihead]` | `providers.anthropic` / `providers.openai` settings |
 
 Notes:
 
@@ -114,7 +130,7 @@ Installer env: `AIHEAD_INSTALL_DIR` (default `~/.local/bin`), `AIHEAD_CA_FILE`.
 ## Configuration
 
 See `.env.example`. Server variables: `AIHEAD_ADDR` (`:8080`), `AIHEAD_DATA` (`/data`), `AIHEAD_PUBLIC_URL`,
-`AIHEAD_SECRET_KEY`, `AIHEAD_BIN_DIR` (`/app/bin`), `AIHEAD_TRUSTED_PROXIES`. Set `AIHEAD_PUBLIC_URL` when the hub is reached
+`AIHEAD_SECRET_KEY`, `AIHEAD_BIN_DIR` (`/app/bin`), `AIHEAD_TRUSTED_PROXIES`, `AIHEAD_CLIPROXY_URL` (sidecar URL; unset = AI proxy unconfigured), `AIHEAD_CLIPROXY_DIR` (default `$AIHEAD_DATA/cliproxy`). Set `AIHEAD_PUBLIC_URL` when the hub is reached
 through a proxy or a name other than the one in the request. Behind a reverse proxy (e.g. the bundled Caddy) set
 `AIHEAD_TRUSTED_PROXIES` to the proxy's address so the login rate limiter sees real client IPs (`X-Forwarded-For` is only
 believed from those addresses). The image includes `node`/`npx`, `uv`/`uvx` and `git` so gateway-mode stdio MCP servers and git skill imports work.
@@ -135,7 +151,7 @@ For UI work run the Go server on `:8080`, then `cd web && bun dev`; Vite proxies
 ## Security notes
 
 - Single owner account; protect the hub like any admin console (use TLS off the LAN).
-- MCP env vars and headers, provider API keys and re-servable tokens are encrypted with AES-256-GCM using `AIHEAD_SECRET_KEY`
+- MCP env vars and headers, AI provider keys and re-servable tokens are encrypted with AES-256-GCM using `AIHEAD_SECRET_KEY`
   or, if unset, the key generated in `/data/secret.key`. **Back this key up** together with the data volume; without it stored secrets cannot be decrypted.
 - Tokens (`aih_dev_`, `aih_mcp_`, `aih_cli_`, `aih_key_`) are looked up by SHA-256 hash and can be revoked or rotated.
 - The container runs as an unprivileged user (uid 10001).

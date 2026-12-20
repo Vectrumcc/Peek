@@ -10,9 +10,26 @@ services:
       - "${AIHEAD_PORT:-8080}:8080"
     volumes:
       - aihead-data:/data
+      - cliproxy-data:/data/cliproxy
+    environment:
+      AIHEAD_CLIPROXY_URL: ${AIHEAD_CLIPROXY_URL:-http://cliproxy:8317}
     env_file:
       - path: .env
         required: false
+
+  # CLIProxyAPI sidecar: internal only, never publish its port. The hub writes
+  # its config.yaml (shared volume) and is its only client.
+  cliproxy:
+    image: eceasy/cli-proxy-api:v8.1.32
+    command: ["./CLIProxyAPI", "-config", "/cliproxy/config.yaml"]
+    restart: unless-stopped
+    environment:
+      TZ: UTC
+    volumes:
+      - cliproxy-data:/cliproxy
+    depends_on:
+      aihead:
+        condition: service_healthy
 
   # Optional TLS front end: docker compose --profile tls up -d
   caddy:
@@ -34,5 +51,6 @@ services:
 
 volumes:
   aihead-data:
+  cliproxy-data:
   caddy-data:
   caddy-config:

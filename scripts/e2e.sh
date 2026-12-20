@@ -45,9 +45,9 @@ api() { # api METHOD PATH [JSON]
 sed "s|context: \.\$|context: $ROOT|" "$ROOT/docker-compose.yml" >"$WORK/compose/docker-compose.yml"
 grep -q "context: $ROOT\$" "$WORK/compose/docker-compose.yml" || { echo "FAIL: compose build context not rewritten"; exit 1; }
 
-echo "== build and start hub ($PROJECT on :$PORT)"
+echo "== build and start hub + CLIProxyAPI sidecar ($PROJECT on :$PORT)"
 dc build
-dc up -d aihead
+dc up -d
 for _ in $(seq 1 60); do
   [ "$(dc ps --format '{{.Health}}' aihead 2>/dev/null)" = healthy ] && break
   sleep 1
@@ -65,6 +65,28 @@ SKILL_ID=$(mkskill "$SKILL")
 SKILL_OC_ID=$(mkskill "$SKILL_OC")
 MCP_ID=$(api POST /api/mcp "{\"name\":\"$MCP\",\"mode\":\"local\",\"transport\":\"stdio\",\"command\":\"echo\",\"args\":[\"hi\"]}" | jq -r .id)
 check "skills and MCP created" test -n "$SKILL_ID" -a "$SKILL_ID" != null -a -n "$SKILL_OC_ID" -a "$SKILL_OC_ID" != null -a -n "$MCP_ID" -a "$MCP_ID" != null
+
+echo "== AI proxy through the CLIProxyAPI sidecar"
+ai_healthy() { api GET /api/ai/status | jq -e '.healthy == true'; }
+AI_OK=0
+for _ in $(seq 1 60); do ai_healthy >/dev/null 2>&1 && { AI_OK=1; break; }; sleep 1; done
+check "sidecar healthy (/api/ai/status)" test "$AI_OK" = 1
+# `compose port` exits 0 with ":0" for an unpublished port, so judge by output.
+sidecar_unpublished() { local p; p=$(dc port cliproxy 8317 2>/dev/null) || return 0; [ -z "$p" ] || [ "$p" = ":0" ]; }
+check "sidecar port 8317 not published" sidecar_unpublished
+v1code() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" "$HUB/v1/models"; }
+AI_KEY_JSON=$(api POST /api/ai/keys '{"name":"e2e-ai-key"}')
+AI_KEY=$(echo "$AI_KEY_JSON" | jq -r .key)
+AI_KEY_ID=$(echo "$AI_KEY_JSON" | jq -r .id)
+check "manual AI key created" test -n "$AI_KEY" -a "$AI_KEY" != null
+CODE=000
+for _ in $(seq 1 15); do CODE=$(v1code "$AI_KEY"); [ "$CODE" = 200 ] && break; sleep 1; done
+check "GET /v1/models with valid key -> 200 (got $CODE)" test "$CODE" = 200
+check "GET /v1/models with bogus key -> 401" test "$(v1code aih_key_bogus)" = 401
+api DELETE "/api/ai/keys/$AI_KEY_ID" >/dev/null
+CODE=000
+for _ in $(seq 1 5); do CODE=$(v1code "$AI_KEY"); [ "$CODE" = 401 ] && break; sleep 1; done
+check "deleted key -> 401 within 5s (got $CODE)" test "$CODE" = 401
 
 echo "== install CLI into temp HOME"
 export HOME="$WORK/home"

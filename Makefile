@@ -19,6 +19,8 @@ build:
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -ldflags "$(LDFLAGS)" -o dist/aihead-linux-$$arch ./cmd/aihead || exit 1; \
 	done
 
+# Without AIHEAD_CLIPROXY_URL the AI sidecar is unconfigured (/v1 answers 503).
+# To try it locally, run a cliproxy container and set AIHEAD_CLIPROXY_URL and AIHEAD_CLIPROXY_DIR.
 dev:
 	go run ./cmd/aihead-server
 

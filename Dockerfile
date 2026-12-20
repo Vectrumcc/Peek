@@ -33,7 +33,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /usr/local/bin/
 RUN useradd --uid 10001 --no-create-home --home-dir /data/home --shell /usr/sbin/nologin aihead \
-    && mkdir -p /data/home && chown -R aihead:aihead /data
+    && mkdir -p /data/home /data/cliproxy && chown -R aihead:aihead /data
 COPY --from=go /out/aihead-server /app/aihead-server
 COPY --from=go /out/bin /app/bin
 ENV AIHEAD_ADDR=:8080 AIHEAD_DATA=/data AIHEAD_BIN_DIR=/app/bin HOME=/data/home
