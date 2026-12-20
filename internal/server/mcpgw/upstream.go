@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/johannSo/ai-head/internal/server/httpx"
 	"github.com/johannSo/ai-head/internal/version"
 )
 
@@ -99,18 +100,40 @@ func (h headerRT) RoundTrip(r *http.Request) (*http.Response, error) {
 	return h.base.RoundTrip(r)
 }
 
+// headerClient sends the configured headers on every request but never
+// follows a redirect to another host, so they cannot leak to a third party.
+func headerClient(headers map[string]string) *http.Client {
+	return &http.Client{
+		Transport:     headerRT{base: http.DefaultTransport, headers: headers},
+		CheckRedirect: httpx.SameHostRedirect,
+	}
+}
+
+// childEnv is the environment of a stdio MCP child: the hub's own
+// environment without its AIHEAD_* settings (secret key etc.), plus the
+// server's configured env.
+func childEnv(base []string, extra map[string]string) []string {
+	env := make([]string, 0, len(base)+len(extra))
+	for _, kv := range base {
+		if !strings.HasPrefix(kv, "AIHEAD_") {
+			env = append(env, kv)
+		}
+	}
+	for k, v := range extra {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
+
 func (u *upstream) transport() (mcp.Transport, *tailBuffer) {
 	if u.cfg.Transport == TransportHTTP {
 		return &mcp.StreamableClientTransport{
 			Endpoint:   u.cfg.URL,
-			HTTPClient: &http.Client{Transport: headerRT{base: http.DefaultTransport, headers: u.cfg.Headers}},
+			HTTPClient: headerClient(u.cfg.Headers),
 		}, nil
 	}
 	cmd := exec.Command(u.cfg.Command, u.cfg.Args...)
-	cmd.Env = os.Environ()
-	for k, v := range u.cfg.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
+	cmd.Env = childEnv(os.Environ(), u.cfg.Env)
 	tail := &tailBuffer{}
 	cmd.Stderr = tail
 	return &mcp.CommandTransport{Command: cmd, TerminateDuration: stopTimeout}, tail

@@ -31,7 +31,8 @@ func setVar(t *testing.T, p *time.Duration, v time.Duration) {
 
 func TestStdioToolsAndCall(t *testing.T) {
 	e := newEnv(t)
-	t.Setenv("AIHEAD_TEST_CONTAINER", "from-container")
+	t.Setenv("STDIOFAKE_CONTAINER", "from-container")
+	t.Setenv("AIHEAD_TEST_SECRET", "hub-only")
 	id := e.addServer("fake", "stdio", stdioFake, nil, map[string]string{"FAKE_SECRET": "s3cret"}, "", nil)
 	m := e.s.MCP
 	changed := make(chan string, 8)
@@ -69,8 +70,11 @@ func TestStdioToolsAndCall(t *testing.T) {
 	if got := call("getenv", `{"name":"FAKE_SECRET"}`); got != "s3cret" {
 		t.Fatalf("server env = %q", got)
 	}
-	if got := call("getenv", `{"name":"AIHEAD_TEST_CONTAINER"}`); got != "from-container" {
+	if got := call("getenv", `{"name":"STDIOFAKE_CONTAINER"}`); got != "from-container" {
 		t.Fatalf("container env = %q", got)
+	}
+	if got := call("getenv", `{"name":"AIHEAD_TEST_SECRET"}`); got != "" {
+		t.Fatalf("hub AIHEAD_* env leaked to the child: %q", got)
 	}
 
 	// Upstream tools/list_changed → cache refreshed → OnToolsChanged fired.
