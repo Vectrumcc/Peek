@@ -7,6 +7,9 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -86,7 +89,9 @@ func runDaemon(ctx context.Context, d Deps, cfg config.Config, lg *log.Logger) e
 			return daemon.Outcome{Report: rep, Latest: rec.latest}, err
 		},
 		Update: func(ctx context.Context, latest string) (bool, error) {
-			return selfupdate.Update(ctx, client, latest)
+			return guardedUpdate(config.DataDir(), time.Now(), latest, func() (bool, error) {
+				return selfupdate.Update(ctx, client, latest)
+			})
 		},
 		Logf: lg.Printf,
 	})
@@ -131,4 +136,27 @@ func installDaemon(ctx context.Context, out io.Writer, d Deps) {
 	}
 	fmt.Fprintf(out, "Installed and started the systemd user service %s.\n", daemon.UnitName)
 	fmt.Fprintln(out, lingerHint)
+}
+
+// updateRetryAfter is how long a failed or ineffective update to the same
+// target version is not retried (avoids a download/restart loop).
+const updateRetryAfter = time.Hour
+
+// guardedUpdate runs update unless the same target was already attempted
+// within updateRetryAfter. The attempt is recorded in dataDir/update-attempt
+// before the update runs.
+func guardedUpdate(dataDir string, now time.Time, target string, update func() (bool, error)) (bool, error) {
+	path := filepath.Join(dataDir, "update-attempt")
+	if b, err := os.ReadFile(path); err == nil {
+		if f := strings.Fields(string(b)); len(f) == 2 && f[0] == target {
+			var ts int64
+			if _, err := fmt.Sscan(f[1], &ts); err == nil && now.Sub(time.Unix(ts, 0)) < updateRetryAfter {
+				return false, nil
+			}
+		}
+	}
+	if err := os.MkdirAll(dataDir, 0o700); err == nil {
+		_ = os.WriteFile(path, []byte(fmt.Sprintf("%s %d\n", target, now.Unix())), 0o600)
+	}
+	return update()
 }

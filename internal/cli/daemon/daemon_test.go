@@ -242,7 +242,7 @@ func TestSystemdInstallUninstall(t *testing.T) {
 	if err != nil || !strings.Contains(string(b), "ExecStart=/bin/aihead daemon") {
 		t.Fatalf("unit: %v %s", err, b)
 	}
-	want := []call{{"systemctl", "--user daemon-reload"}, {"systemctl", "--user enable --now aihead.service"}}
+	want := []call{{"systemctl", "--user daemon-reload"}, {"systemctl", "--user enable --now aihead.service"}, {"systemctl", "--user restart aihead.service"}}
 	if fmt.Sprint(*calls) != fmt.Sprint(want) {
 		t.Fatalf("calls = %v", *calls)
 	}
@@ -306,4 +306,60 @@ func TestDaemonReconnectsAfterServerClose(t *testing.T) {
 	go Run(ctx, o)
 	waitFor(t, "second connection", func() bool { return conns.Load() >= 2 })
 	waitFor(t, "sync after reconnect", func() bool { return syncs.Load() >= 2 })
+}
+
+func TestDaemonBackoffResetsAfterStableConnection(t *testing.T) {
+	var mu sync.Mutex
+	var waits []time.Duration
+	var connects atomic.Int32
+	o := fast(Options{
+		StableAfter: 40 * time.Millisecond,
+		MaxBackoff:  80 * time.Millisecond,
+		Events: func(ctx context.Context, on func(string)) error {
+			if connects.Add(1) == 4 {
+				time.Sleep(60 * time.Millisecond) // a connection that lasted
+			}
+			return io.ErrUnexpectedEOF
+		},
+		Sync: okSync(new(atomic.Int32)),
+		Jitter: func(d time.Duration) time.Duration {
+			mu.Lock()
+			waits = append(waits, d)
+			mu.Unlock()
+			return time.Millisecond
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go Run(ctx, o)
+	waitFor(t, "6 attempts", func() bool { return connects.Load() >= 6 })
+	mu.Lock()
+	defer mu.Unlock()
+	want := []time.Duration{10, 20, 40, 10, 20} // attempt 4 was stable: back to the minimum
+	for i, w := range want {
+		if waits[i] != w*time.Millisecond {
+			t.Fatalf("waits = %v", waits)
+		}
+	}
+}
+
+func TestUninstallWarnsWhenDisableFails(t *testing.T) {
+	s, _ := fakeSystemd(t, true)
+	if err := s.Install(context.Background(), "/bin/aihead"); err != nil {
+		t.Fatal(err)
+	}
+	s.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "disable") {
+			return nil, fmt.Errorf("no user session")
+		}
+		return nil, nil
+	}
+	var warned string
+	s.Logf = func(f string, a ...any) { warned = fmt.Sprintf(f, a...) }
+	if err := s.Uninstall(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(warned, "no user session") {
+		t.Fatalf("warned = %q", warned)
+	}
 }

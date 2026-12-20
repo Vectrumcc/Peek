@@ -104,18 +104,26 @@ func collectSkills(a harness.Adapter, m *manifest.Manifest, seen map[string]prot
 // packDir archives a skill directory (regular files only; symlinks and
 // special files are skipped), enforcing the shared size limits.
 func packDir(root string) ([]byte, error) {
+	// The skills dir entry may itself be a symlink (WalkDir would not enter it).
+	resolved, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	root = resolved
 	files := map[string]skillpack.File{}
 	var total int64
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !d.Type().IsRegular() {
+		if d.IsDir() {
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
+		// Follow symlinked files only when the target is a regular file;
+		// symlinked directories are never followed (no loops).
+		info, err := os.Stat(p)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
 		}
 		if total += info.Size(); total > skillpack.MaxTotalBytes {
 			return fmt.Errorf("larger than %d MiB", skillpack.MaxTotalBytes>>20)
@@ -136,6 +144,9 @@ func packDir(root string) ([]byte, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := files["SKILL.md"]; !ok {
+		return nil, fmt.Errorf("SKILL.md missing after resolving links")
 	}
 	tgz, _, err := skillpack.Pack(files)
 	return tgz, err

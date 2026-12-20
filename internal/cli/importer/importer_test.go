@@ -123,3 +123,47 @@ func TestImportSkipsOversizedSkill(t *testing.T) {
 		t.Fatalf("notes = %v", res.Notes)
 	}
 }
+
+func TestImportFollowsSymlinks(t *testing.T) {
+	home := t.TempDir()
+	// Skill dir symlinked elsewhere (e.g. ~/.agents/skills).
+	write(t, home+"/.agents/skills/linked/SKILL.md", "linked body")
+	write(t, home+"/.agents/skills/linked/ref.md", "ref")
+	if err := os.MkdirAll(home+"/.claude/skills", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(home+"/.agents/skills/linked", home+"/.claude/skills/linked"); err != nil {
+		t.Fatal(err)
+	}
+	// Real dir with a symlinked SKILL.md, a symlinked subdir loop and a dangling link.
+	write(t, home+"/.store/inner.md", "inner body")
+	write(t, home+"/.claude/skills/real/other.txt", "o")
+	os.Symlink(home+"/.store/inner.md", home+"/.claude/skills/real/SKILL.md")
+	os.Symlink(home+"/.claude/skills/real", home+"/.claude/skills/real/loop")
+	os.Symlink(home+"/nowhere", home+"/.claude/skills/real/dangling")
+	// Dir whose SKILL.md link dangles: not a skill at all.
+	write(t, home+"/.claude/skills/broken/x", "x")
+	os.Symlink(home+"/nowhere", home+"/.claude/skills/broken/SKILL.md")
+
+	res, err := Collect(adapters(home), manifest.New(), protocol.ClaudeCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]map[string]skillpack.File{}
+	for _, s := range res.Request.Skills {
+		f, err := skillpack.Unpack(s.TarGz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[s.Name] = f
+	}
+	if len(got) != 2 {
+		t.Fatalf("skills = %v notes=%v", got, res.Notes)
+	}
+	if string(got["linked"]["SKILL.md"].Data) != "linked body" || string(got["linked"]["ref.md"].Data) != "ref" {
+		t.Fatalf("linked = %v", got["linked"])
+	}
+	if string(got["real"]["SKILL.md"].Data) != "inner body" || len(got["real"]) != 2 {
+		t.Fatalf("real = %v", got["real"])
+	}
+}

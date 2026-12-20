@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/johannSo/ai-head/internal/cli/config"
 	"github.com/johannSo/ai-head/internal/cli/harness"
@@ -182,6 +183,17 @@ func TestUpdateCommand(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Already up to date (v1.0.0).") {
 		t.Fatalf("%v %q", err, out)
 	}
+	latest = ""
+	out, err = run(t, Deps{}, "update")
+	if err != nil || !strings.Contains(out, "did not report a CLI version") {
+		t.Fatalf("%v %q", err, out)
+	}
+	version.Version = "dev"
+	out, err = run(t, Deps{}, "update")
+	if err != nil || !strings.Contains(out, "dev build") {
+		t.Fatalf("%v %q", err, out)
+	}
+	version.Version = "v1.0.0"
 	latest = "v1.1.0"
 	out, err = run(t, Deps{}, "update")
 	if err != nil || !strings.Contains(out, "v1.0.0 -> v1.1.0") {
@@ -200,5 +212,25 @@ func TestExitCodeRevoked(t *testing.T) {
 	}
 	if exitCode(&b, errors.New("boom")) != 1 || exitCode(&b, nil) != 0 {
 		t.Fatal("codes")
+	}
+}
+
+func TestGuardedUpdateSkipsRecentAttempt(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Unix(1_000_000, 0)
+	calls := 0
+	fail := func() (bool, error) { calls++; return false, errors.New("boom") }
+
+	if _, err := guardedUpdate(dir, now, "v2", fail); err == nil || calls != 1 {
+		t.Fatalf("first: %v %d", err, calls)
+	}
+	if ok, err := guardedUpdate(dir, now.Add(30*time.Minute), "v2", fail); ok || err != nil || calls != 1 {
+		t.Fatalf("retried within 1h: %v %v %d", ok, err, calls)
+	}
+	if _, _ = guardedUpdate(dir, now.Add(30*time.Minute), "v3", fail); calls != 2 {
+		t.Fatal("new target must be attempted")
+	}
+	if _, _ = guardedUpdate(dir, now.Add(2*time.Hour), "v3", fail); calls != 3 {
+		t.Fatal("retry after 1h expected")
 	}
 }

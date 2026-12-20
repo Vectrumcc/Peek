@@ -28,6 +28,14 @@ func newUpdateCmd(Deps) *cobra.Command {
 			}
 			out := c.OutOrStdout()
 			old := version.Version
+			switch {
+			case old == "dev":
+				fmt.Fprintln(out, "This is a dev build; not updating.")
+				return nil
+			case state.LatestCLIVersion == "":
+				fmt.Fprintln(out, "The hub did not report a CLI version; not updating.")
+				return nil
+			}
 			updated, err := selfupdate.Update(c.Context(), client, state.LatestCLIVersion)
 			if err != nil {
 				return err

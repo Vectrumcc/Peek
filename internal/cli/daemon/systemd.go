@@ -24,11 +24,15 @@ type Systemd struct {
 	UnitDir  string
 	LookPath func(string) (string, error)
 	Run      func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// Logf reports non-fatal problems; nil discards them.
+	Logf func(format string, args ...any)
 }
 
 // NewSystemd returns a Systemd for the real machine.
 func NewSystemd() *Systemd {
-	s := &Systemd{LookPath: exec.LookPath, Run: runCmd}
+	s := &Systemd{LookPath: exec.LookPath, Run: runCmd, Logf: func(f string, a ...any) {
+		fmt.Fprintf(os.Stderr, f+"\n", a...)
+	}}
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
 		s.UnitDir = filepath.Join(x, "systemd", "user")
 	} else if h, err := os.UserHomeDir(); err == nil {
@@ -102,7 +106,11 @@ func (s *Systemd) Install(ctx context.Context, binPath string) error {
 	if _, err := s.Run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	_, err := s.Run(ctx, "systemctl", "--user", "enable", "--now", UnitName)
+	if _, err := s.Run(ctx, "systemctl", "--user", "enable", "--now", UnitName); err != nil {
+		return err
+	}
+	// A daemon that was already running keeps its old credentials until restarted.
+	_, err := s.Run(ctx, "systemctl", "--user", "restart", UnitName)
 	return err
 }
 
@@ -118,7 +126,9 @@ func (s *Systemd) Uninstall(ctx context.Context) error {
 	_, haveCtl := s.LookPath("systemctl")
 	if haveCtl == nil {
 		// Best effort: the unit may already be stopped or never enabled.
-		_, _ = s.Run(ctx, "systemctl", "--user", "disable", "--now", UnitName)
+		if _, err := s.Run(ctx, "systemctl", "--user", "disable", "--now", UnitName); err != nil && s.Logf != nil {
+			s.Logf("warning: could not stop/disable %s: %v", UnitName, err)
+		}
 	}
 	if err := os.Remove(s.UnitPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
