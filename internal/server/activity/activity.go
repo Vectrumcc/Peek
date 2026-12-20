@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -54,9 +55,34 @@ func (l *Log) Add(ctx context.Context, kind, subject, message string, meta any) 
 		store.NewID(), time.Now().UnixMilli(), kind, subject, message, string(mj))
 }
 
-// List returns entries newest first, optionally filtered by kind and limited
-// to ts < before (when before > 0).
-func (l *Log) List(ctx context.Context, kind string, limit int, before int64) ([]Entry, error) {
+// Cursor is a paging position: entries strictly older than (TS, ID) in the
+// list order (ts DESC, then insertion order DESC). An empty ID means ts < TS.
+type Cursor struct {
+	TS int64
+	ID string
+}
+
+// ParseCursor reads "<ts>" (legacy) or "<ts>:<id>"; "" or garbage is no cursor.
+func ParseCursor(s string) Cursor {
+	tsPart, id, _ := strings.Cut(s, ":")
+	ts, err := strconv.ParseInt(tsPart, 10, 64)
+	if err != nil || ts <= 0 {
+		return Cursor{}
+	}
+	return Cursor{TS: ts, ID: id}
+}
+
+func (c Cursor) String() string {
+	if c.TS == 0 {
+		return ""
+	}
+	return strconv.FormatInt(c.TS, 10) + ":" + c.ID
+}
+
+// List returns entries newest first, optionally filtered by kind and starting
+// after the cursor. next is the cursor of the following page ("" when this
+// page is the last).
+func (l *Log) List(ctx context.Context, kind string, limit int, after Cursor) (items []Entry, next Cursor, err error) {
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
@@ -66,15 +92,21 @@ func (l *Log) List(ctx context.Context, kind string, limit int, before int64) ([
 		q += ` AND kind=?`
 		args = append(args, kind)
 	}
-	if before > 0 {
+	switch {
+	case after.TS > 0 && after.ID != "":
+		// Same-millisecond entries are ordered by rowid; a pruned cursor
+		// row degrades to ts < TS.
+		q += ` AND (ts<? OR (ts=? AND rowid<(SELECT rowid FROM activity WHERE id=?)))`
+		args = append(args, after.TS, after.TS, after.ID)
+	case after.TS > 0:
 		q += ` AND ts<?`
-		args = append(args, before)
+		args = append(args, after.TS)
 	}
 	q += ` ORDER BY ts DESC, rowid DESC LIMIT ?`
 	args = append(args, limit)
 	rows, err := l.db.SQL.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, err
+		return nil, Cursor{}, err
 	}
 	defer rows.Close()
 	out := []Entry{}
@@ -82,12 +114,16 @@ func (l *Log) List(ctx context.Context, kind string, limit int, before int64) ([
 		var e Entry
 		var meta string
 		if err := rows.Scan(&e.ID, &e.TS, &e.Kind, &e.Subject, &e.Message, &meta); err != nil {
-			return nil, err
+			return nil, Cursor{}, err
 		}
 		e.Meta = json.RawMessage(meta)
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if len(out) == limit {
+		last := out[len(out)-1]
+		next = Cursor{TS: last.TS, ID: last.ID}
+	}
+	return out, next, rows.Err()
 }
 
 // Prune deletes entries older than Retention.
@@ -111,17 +147,19 @@ func (l *Log) RunPruner(ctx context.Context) {
 	}
 }
 
-// MountSession (takes the Log, not deps, to avoid an import cycle) registers GET /api/activity (behind RequireSession).
+// MountSession (takes the Log, not deps, to avoid an import cycle) registers
+// GET /api/activity (behind RequireSession). Query: kind, limit, before (a
+// nextBefore value, or a bare ts). Response: {items, nextBefore} where
+// nextBefore is "" on the last page.
 func MountSession(r chi.Router, l *Log) {
 	r.Get("/api/activity", func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
 		limit, _ := strconv.Atoi(q.Get("limit"))
-		before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-		es, err := l.List(req.Context(), q.Get("kind"), limit, before)
+		es, next, err := l.List(req.Context(), q.Get("kind"), limit, ParseCursor(q.Get("before")))
 		if err != nil {
 			httpx.Error(w, 500, "internal error")
 			return
 		}
-		httpx.JSON(w, 200, es)
+		httpx.JSON(w, 200, map[string]any{"items": es, "nextBefore": next.String()})
 	})
 }

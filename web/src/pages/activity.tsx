@@ -10,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { formatDateTime, timeAgo } from '@/lib/format'
-import type { ActivityEntry } from '@/lib/types'
+import type { ActivityEntry, ActivityPage } from '@/lib/types'
 
 const PAGE = 50
 const KINDS = ['device', 'sync', 'skill', 'mcp', 'mcp-call', 'client', 'ai', 'auth']
@@ -28,18 +28,18 @@ export default function ActivityPage() {
   const [kind, setKind] = useState(ALL)
   const q = useInfiniteQuery({
     queryKey: ['activity', kind],
-    initialPageParam: 0,
+    initialPageParam: '',
     queryFn: ({ pageParam }) => {
       const p = new URLSearchParams({ limit: String(PAGE) })
       if (kind !== ALL) p.set('kind', kind)
-      if (pageParam) p.set('before', String(pageParam))
-      return api.get<ActivityEntry[]>(`/api/activity?${p}`)
+      if (pageParam) p.set('before', pageParam)
+      return api.get<ActivityPage>(`/api/activity?${p}`)
     },
-    // The server pages by ts < before, so the cursor is the oldest ts seen.
-    getNextPageParam: (last) => (last.length < PAGE ? undefined : last[last.length - 1].ts),
+    // The server returns an opaque (ts, id) cursor; "" means no more pages.
+    getNextPageParam: (last) => last.nextBefore || undefined,
     refetchInterval: 30_000,
   })
-  const rows = q.data?.pages.flat() ?? []
+  const rows = q.data?.pages.flatMap((p) => p.items) ?? []
   return (
     <>
       <PageHeader

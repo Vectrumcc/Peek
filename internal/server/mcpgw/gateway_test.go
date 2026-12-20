@@ -198,17 +198,20 @@ func TestCallRoutesToUpstream(t *testing.T) {
 		t.Fatalf("fake__add = %q", got)
 	}
 
-	var logs []struct {
-		Kind string `json:"kind"`
-		Meta struct {
-			Server     string `json:"server"`
-			Tool       string `json:"tool"`
-			Owner      string `json:"owner"`
-			DurationMs *int64 `json:"durationMs"`
-			OK         bool   `json:"ok"`
-		} `json:"meta"`
+	var page struct {
+		Items []struct {
+			Kind string `json:"kind"`
+			Meta struct {
+				Server     string `json:"server"`
+				Tool       string `json:"tool"`
+				Owner      string `json:"owner"`
+				DurationMs *int64 `json:"durationMs"`
+				OK         bool   `json:"ok"`
+			} `json:"meta"`
+		} `json:"items"`
 	}
-	e.json("GET", "/api/activity?kind=mcp-call", "", 200, &logs)
+	e.json("GET", "/api/activity?kind=mcp-call", "", 200, &page)
+	logs := page.Items
 	if len(logs) != 3 {
 		t.Fatalf("activity = %+v", logs)
 	}

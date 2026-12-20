@@ -65,10 +65,13 @@ func TestClientsCRUD(t *testing.T) {
 		t.Fatalf("deleted client token: %d", resp.StatusCode)
 	}
 
-	var acts []struct {
-		Message string `json:"message"`
+	var page struct {
+		Items []struct {
+			Message string `json:"message"`
+		} `json:"items"`
 	}
-	e.json("GET", "/api/activity?kind=client", "", 200, &acts)
+	e.json("GET", "/api/activity?kind=client", "", 200, &page)
+	acts := page.Items
 	if len(acts) != 4 {
 		t.Fatalf("client activity = %+v", acts)
 	}
