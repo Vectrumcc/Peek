@@ -27,6 +27,10 @@ type Config struct {
 	// TrustedProxies (AIHEAD_TRUSTED_PROXIES): reverse proxies whose
 	// X-Forwarded-For is believed when deriving the client IP.
 	TrustedProxies []netip.Prefix
+	// CLIProxyURL (AIHEAD_CLIPROXY_URL) is the sidecar base URL; empty = not configured.
+	CLIProxyURL string
+	// CLIProxyDir (AIHEAD_CLIPROXY_DIR) holds the sidecar's config.yaml and auths/.
+	CLIProxyDir string
 }
 
 // ParseTrustedProxies reads a comma-separated list of CIDRs and/or IPs.

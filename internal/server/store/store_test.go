@@ -46,3 +46,56 @@ func TestNewID(t *testing.T) {
 		t.Fatal(a, b)
 	}
 }
+
+func TestMigration005SeedsPricesAndKeepsV1Tables(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.db")
+	db, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.SQL.Close()
+	// Re-run 005 against a DB that has ai_models rows: undo it, seed, redo.
+	for _, q := range []string{
+		`DROP INDEX idx_usage_request`, `ALTER TABLE usage DROP COLUMN provider`,
+		`ALTER TABLE usage DROP COLUMN cache_read_tokens`, `ALTER TABLE usage DROP COLUMN cache_creation_tokens`,
+		`ALTER TABLE usage DROP COLUMN request_id`, `DROP TABLE ai_prices`, `DROP TABLE secrets`,
+		`INSERT INTO ai_providers(id,name,kind,created_at) VALUES('p1','P','openai',1)`,
+		`INSERT INTO ai_models(id,provider_id,model,alias,input_price,output_price) VALUES('m1','p1','gpt-up','gpt-alias',1.5,2.5)`,
+		`INSERT INTO ai_models(id,provider_id,model,alias,input_price,output_price) VALUES('m2','p1','plain','',3,4)`,
+		`INSERT INTO ai_models(id,provider_id,model,alias,input_price,output_price) VALUES('m3','p1','plain','',9,9)`,
+	} {
+		if _, err := db.SQL.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	body, err := migrationsFS.ReadFile("migrations/005_cliproxy.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(string(body)); err != nil {
+		t.Fatal(err)
+	}
+	var in, out float64
+	if err := db.SQL.QueryRow(`SELECT input_price, output_price FROM ai_prices WHERE model='gpt-alias'`).Scan(&in, &out); err != nil || in != 1.5 || out != 2.5 {
+		t.Fatalf("alias row: %v %v %v", in, out, err)
+	}
+	if err := db.SQL.QueryRow(`SELECT input_price, output_price FROM ai_prices WHERE model='plain'`).Scan(&in, &out); err != nil || in != 3 || out != 4 {
+		t.Fatalf("first row must win: %v %v %v", in, out, err)
+	}
+	// v1 tables remain until 006 (old code still uses them).
+	var n int
+	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM ai_providers`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("ai_providers: %d %v", n, err)
+	}
+	// request_id uniqueness is partial: NULLs repeat, values do not.
+	ins := func(id string, rid any) error {
+		_, err := db.SQL.Exec(`INSERT INTO usage(id,ts,request_id) VALUES(?,1,?)`, id, rid)
+		return err
+	}
+	if ins("u1", nil) != nil || ins("u2", nil) != nil || ins("u3", "r") != nil {
+		t.Fatal("insert failed")
+	}
+	if ins("u4", "r") == nil {
+		t.Fatal("duplicate request_id accepted")
+	}
+}
