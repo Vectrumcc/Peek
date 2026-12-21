@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 export const MCP_NAME_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
 
 const MODES: { value: McpMode; title: string; help: string }[] = [
-  { value: 'remote', title: 'Remote', help: 'Runs on the hub; devices and clients reach it through the aihead gateway.' },
+  { value: 'remote', title: 'Remote', help: 'Runs on the hub; devices and clients reach it through the Peek gateway.' },
   { value: 'local', title: 'Local', help: "Written into each device's harness config; runs on that machine. Use for filesystem/browser tools." },
 ]
 
@@ -47,7 +47,7 @@ export function McpForm({ initial, draft, submitLabel, pending, onSubmit }: { in
   // Changing a stored manual client ID drops its secret on save, so the masked secret no longer applies.
   const secretDropped = clientSecret === MASK && clientId.trim() !== (initial?.oauth?.clientId ?? '')
 
-  const nameError = name === 'aihead' ? '"aihead" is reserved for the hub gateway' : !MCP_NAME_RE.test(name) ? 'Use 1-48 lowercase letters, digits and dashes, starting with a letter or digit.' : ''
+  const nameError = name === 'peek' ? '"peek" is reserved for the hub gateway' : !MCP_NAME_RE.test(name) ? 'Use 1-48 lowercase letters, digits and dashes, starting with a letter or digit.' : ''
 
   const submit = (e: FormEvent) => {
     e.preventDefault()

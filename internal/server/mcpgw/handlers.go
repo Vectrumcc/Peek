@@ -17,11 +17,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/assign"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/assign"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // Server modes, transports and statuses.
@@ -43,7 +43,7 @@ const (
 const Masked = "••••"
 
 // ReservedName is the gateway entry written into harnesses; no MCP server may use it.
-const ReservedName = "aihead"
+const ReservedName = "peek"
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`)
 

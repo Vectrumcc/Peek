@@ -124,7 +124,7 @@ func TestOpenPathWithSpecialChars(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(dir, "aihead.db")
+	p := filepath.Join(dir, "peek.db")
 	db, err := Open(p)
 	if err != nil {
 		t.Fatal(err)

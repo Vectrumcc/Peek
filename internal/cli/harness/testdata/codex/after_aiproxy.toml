@@ -1,6 +1,6 @@
-# >>> aihead managed (do not edit) >>>
-model_provider = "aihead"
-# <<< aihead managed <<<
+# >>> peek managed (do not edit) >>>
+model_provider = "peek"
+# <<< peek managed <<<
 # Codex config: user comments and layout must survive byte-for-byte.
 model = "gpt-5.5"  # trailing comment
 approval_policy = "on-request"
@@ -25,10 +25,10 @@ base_url = "https://other.example/v1"
 
 [profiles.work]
 model = "o3"
-# >>> aihead managed (do not edit) >>>
-[model_providers.aihead]
-name = "aihead"
+# >>> peek managed (do not edit) >>>
+[model_providers.peek]
+name = "peek"
 base_url = "https://hub.example/v1"
 wire_api = "responses"
-http_headers = { Authorization = "Bearer aih_key_abc" }
-# <<< aihead managed <<<
+http_headers = { Authorization = "Bearer peek_key_abc" }
+# <<< peek managed <<<

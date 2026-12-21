@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/events"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/events"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 func TestDeviceKeyStableAndLookup(t *testing.T) {
@@ -24,7 +24,7 @@ func TestDeviceKeyStableAndLookup(t *testing.T) {
 	ctx := context.Background()
 	db.SQL.Exec(`INSERT INTO devices(id,name,token_hash,created_at) VALUES('d1','laptop','h',1)`)
 	k, err := DeviceKey(ctx, d, "d1")
-	if err != nil || !strings.HasPrefix(k, "aih_key_") {
+	if err != nil || !strings.HasPrefix(k, "peek_key_") {
 		t.Fatalf("key=%q err=%v", k, err)
 	}
 	if k2, _ := DeviceKey(ctx, d, "d1"); k2 != k {
@@ -39,7 +39,7 @@ func TestDeviceKeyStableAndLookup(t *testing.T) {
 	if err != nil || dev != "d1" {
 		t.Fatalf("dev=%q err=%v", dev, err)
 	}
-	if _, _, err := LookupKey(ctx, d, "aih_key_x"); err != ErrBadKey {
+	if _, _, err := LookupKey(ctx, d, "peek_key_x"); err != ErrBadKey {
 		t.Fatal(err)
 	}
 }

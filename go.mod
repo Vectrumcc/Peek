@@ -1,4 +1,4 @@
-module github.com/johannSo/ai-head
+module github.com/johannSo/Peek
 
 go 1.26.0
 

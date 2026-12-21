@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/events"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/events"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 func testDeps(t *testing.T) *deps.Deps {
@@ -29,7 +29,7 @@ func TestTokenForStableLookupRotate(t *testing.T) {
 	d := testDeps(t)
 	ctx := context.Background()
 	a, err := TokenFor(ctx, d, OwnerDevice, "dev1", protocol.ClaudeCode)
-	if err != nil || !strings.HasPrefix(a, "aih_mcp_") {
+	if err != nil || !strings.HasPrefix(a, "peek_mcp_") {
 		t.Fatalf("tok=%q err=%v", a, err)
 	}
 	if b, _ := TokenFor(ctx, d, OwnerDevice, "dev1", protocol.ClaudeCode); b != a {
@@ -42,7 +42,7 @@ func TestTokenForStableLookupRotate(t *testing.T) {
 	if err != nil || k != OwnerDevice || id != "dev1" || h != protocol.ClaudeCode {
 		t.Fatalf("lookup %v %v %v %v", k, id, h, err)
 	}
-	if _, _, _, err := LookupToken(ctx, d, "aih_mcp_nope"); err != ErrBadToken {
+	if _, _, _, err := LookupToken(ctx, d, "peek_mcp_nope"); err != ErrBadToken {
 		t.Fatalf("err=%v", err)
 	}
 	n, _ := RotateToken(ctx, d, OwnerDevice, "dev1", protocol.ClaudeCode)

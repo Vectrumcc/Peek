@@ -1,6 +1,7 @@
 import { Loader2Icon } from 'lucide-react'
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { AppSidebar } from '@/components/app-sidebar'
+import { Brand } from '@/components/brand'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { useMe, useSetupStatus } from '@/lib/auth'
 
@@ -48,10 +49,7 @@ export function CenteredLayout() {
   return (
     <div className="grid min-h-svh place-items-center p-4">
       <div className="w-full max-w-sm">
-        <div className="mb-6 flex items-center gap-2">
-          <span className="grid size-7 place-items-center rounded-md bg-primary font-mono text-xs font-semibold text-primary-foreground">ah</span>
-          <span className="text-lg font-semibold tracking-tight">ai-head</span>
-        </div>
+        <Brand size="lg" className="mb-6" />
         <Outlet />
       </div>
     </div>

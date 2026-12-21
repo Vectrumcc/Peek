@@ -6,10 +6,10 @@
       "args": ["--flag"],
       "env": {"TOKEN": "user-secret"}
     },
-    "aihead": {
+    "peek": {
       "type": "http",
       "url": "https://hub.example/mcp-old",
-      "headers": {"Authorization": "Bearer aih_mcp_old"}
+      "headers": {"Authorization": "Bearer peek_mcp_old"}
     },
     "weird": {
       "command": "weird-bin",

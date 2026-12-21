@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/events"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/events"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 const (
@@ -135,7 +135,7 @@ func (s *Service) CreateCode(ctx context.Context, info CodeInfo) (deviceCode, us
 			return "", "", err
 		}
 	}
-	deviceCode = crypto.NewToken("aih_dc_")
+	deviceCode = crypto.NewToken("peek_dc_")
 	for range 10 {
 		userCode, err = NewUserCode()
 		if err != nil {
@@ -327,7 +327,7 @@ func (s *Service) Poll(ctx context.Context, req protocol.DeviceTokenRequest) (pr
 	if name == "" {
 		name = "device"
 	}
-	id, token := store.NewID(), crypto.NewToken("aih_dev_")
+	id, token := store.NewID(), crypto.NewToken("peek_dev_")
 	var prof any
 	if profile.Valid {
 		prof = profile.String
@@ -362,7 +362,7 @@ func (s *Service) relink(ctx context.Context, tx *sql.Tx, id, codeHash, name, ho
 	if name == "" {
 		name = cur
 	}
-	token := crypto.NewToken("aih_dev_")
+	token := crypto.NewToken("peek_dev_")
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE devices SET token_hash=?, name=?, hostname=?, os=?, arch=?, cli_version=?, harnesses=? WHERE id=?`,
 		crypto.HashToken(token), name, hostname, osName, arch, cliVersion, harnesses, id); err != nil {

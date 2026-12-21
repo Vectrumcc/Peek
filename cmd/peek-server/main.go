@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server"
-	"github.com/johannSo/ai-head/web"
+	"github.com/johannSo/Peek/internal/server"
+	"github.com/johannSo/Peek/web"
 )
 
-// healthcheck probes /api/version on AIHEAD_ADDR; used by the Docker HEALTHCHECK.
+// healthcheck probes /api/version on PEEK_ADDR; used by the Docker HEALTHCHECK.
 func healthcheck() int {
-	addr := os.Getenv("AIHEAD_ADDR")
+	addr := os.Getenv("PEEK_ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
@@ -59,7 +59,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	log.Printf("aihead-server listening on %s", cfg.Addr)
+	log.Printf("peek-server listening on %s", cfg.Addr)
 	if err := srv.Run(ctx); err != nil {
 		log.Fatal(err)
 	}

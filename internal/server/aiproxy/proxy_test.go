@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/cliproxy"
+	"github.com/johannSo/Peek/internal/server/cliproxy"
 )
 
 func (e *env) do(method, path, body string, hdr map[string]string) *http.Response {
@@ -45,9 +45,9 @@ func TestProxyRejectsUnknownKey(t *testing.T) {
 	e.useSidecar("http://127.0.0.1:1")
 	for _, hdr := range []map[string]string{
 		nil,
-		{"Authorization": "Bearer aih_key_nope"},
-		{"x-api-key": "aih_key_nope"},
-		{"x-goog-api-key": "aih_key_nope"},
+		{"Authorization": "Bearer peek_key_nope"},
+		{"x-api-key": "peek_key_nope"},
+		{"x-goog-api-key": "peek_key_nope"},
 		{"Authorization": "Bearer not-ours"},
 	} {
 		resp := e.do("POST", "/v1/chat/completions", `{}`, hdr)
@@ -64,7 +64,7 @@ func TestProxyRejectsUnknownKey(t *testing.T) {
 
 func TestProxyAnthropicErrorShape(t *testing.T) {
 	e := newEnv(t)
-	resp := e.do("POST", "/v1/messages", `{}`, map[string]string{"x-api-key": "aih_key_nope"})
+	resp := e.do("POST", "/v1/messages", `{}`, map[string]string{"x-api-key": "peek_key_nope"})
 	var m struct {
 		Type  string
 		Error struct{ Type, Message string }

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/johannSo/ai-head/internal/server"
-	"github.com/johannSo/ai-head/internal/server/install"
+	"github.com/johannSo/Peek/internal/server"
+	"github.com/johannSo/Peek/internal/server/install"
 )
 
 func newServer(t *testing.T, binDir string) *httptest.Server {
@@ -57,7 +57,7 @@ func TestInstallScriptHasHubURL(t *testing.T) {
 	if !strings.HasPrefix(body, "#!/bin/sh\n") || !strings.Contains(body, "HUB_URL='"+ts.URL+"'") {
 		t.Fatalf("script missing hub url:\n%s", body[:200])
 	}
-	if !strings.Contains(body, "AIHEAD_CA_FILE") || !strings.Contains(body, "--login") {
+	if !strings.Contains(body, "PEEK_CA_FILE") || !strings.Contains(body, "--login") {
 		t.Fatal("missing flags")
 	}
 	// X-Forwarded-Proto from an untrusted client is ignored
@@ -92,16 +92,16 @@ func TestInstallScriptShellcheckClean(t *testing.T) {
 
 func TestDownloads(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "aihead-linux-amd64"), []byte("BIN"), 0o755)
+	os.WriteFile(filepath.Join(dir, "peek-linux-amd64"), []byte("BIN"), 0o755)
 	os.WriteFile(filepath.Join(dir, "secret"), []byte("x"), 0o644)
 	ts := newServer(t, dir)
-	resp, body := get(t, ts.URL+"/dl/aihead-linux-amd64", nil)
+	resp, body := get(t, ts.URL+"/dl/peek-linux-amd64", nil)
 	if resp.StatusCode != 200 || body != "BIN" ||
 		resp.Header.Get("Content-Type") != "application/octet-stream" ||
 		!strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment") {
 		t.Fatalf("status=%d body=%q hdr=%v", resp.StatusCode, body, resp.Header)
 	}
-	for _, p := range []string{"/dl/aihead-linux-arm64", "/dl/secret", "/dl/..%2Fsecret"} {
+	for _, p := range []string{"/dl/peek-linux-arm64", "/dl/secret", "/dl/..%2Fsecret"} {
 		if r, _ := get(t, ts.URL+p, nil); r.StatusCode != 404 {
 			t.Fatalf("%s: %d", p, r.StatusCode)
 		}
@@ -110,7 +110,7 @@ func TestDownloads(t *testing.T) {
 
 func TestDownloadMissing404(t *testing.T) {
 	ts := newServer(t, filepath.Join(t.TempDir(), "nope"))
-	if r, _ := get(t, ts.URL+"/dl/aihead-linux-arm64", nil); r.StatusCode != 404 {
+	if r, _ := get(t, ts.URL+"/dl/peek-linux-arm64", nil); r.StatusCode != 404 {
 		t.Fatalf("got %d", r.StatusCode)
 	}
 }
@@ -136,12 +136,12 @@ func runInstaller(t *testing.T, hub, machine string, home string, args ...string
 		}
 	}
 	write("uname", "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo \"$STUB_MACHINE\" ;; *) echo Linux ;; esac\n")
-	// curl: log the arguments, write a fake aihead binary to the -o target.
+	// curl: log the arguments, write a fake peek binary to the -o target.
 	write("curl", `#!/bin/sh
 echo "$*" >> "$STUB_CURL_LOG"
 while [ $# -gt 0 ]; do
   if [ "$1" = "-o" ]; then
-    printf '#!/bin/sh\necho "aihead-new $*" > "$HOME/ran"\n' > "$2"
+    printf '#!/bin/sh\necho "peek-new $*" > "$HOME/ran"\n' > "$2"
     exit 0
   fi
   shift
@@ -178,10 +178,10 @@ func TestInstallScriptRuns(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			if !strings.Contains(log, hub+"/dl/aihead-linux-"+tc.arch) {
+			if !strings.Contains(log, hub+"/dl/peek-linux-"+tc.arch) {
 				t.Errorf("curl log = %q, want download of %s", log, tc.arch)
 			}
-			bin := filepath.Join(home, ".local", "bin", "aihead")
+			bin := filepath.Join(home, ".local", "bin", "peek")
 			st, err := os.Stat(bin)
 			if err != nil || st.Mode().Perm()&0o100 == 0 {
 				t.Fatalf("binary missing or not executable: %v", err)
@@ -221,14 +221,14 @@ func TestInstallScriptLoginPassthrough(t *testing.T) {
 	if rerr != nil {
 		t.Fatalf("installed binary was not run: %v\n%s", rerr, out)
 	}
-	if got, want := strings.TrimSpace(string(b)), "aihead-new login --server https://hub.example --name my box --no-daemon"; got != want {
+	if got, want := strings.TrimSpace(string(b)), "peek-new login --server https://hub.example --name my box --no-daemon"; got != want {
 		t.Errorf("login invocation = %q, want %q", got, want)
 	}
 }
 
 func TestInstallScriptReplacesExistingBinary(t *testing.T) {
 	home := t.TempDir()
-	bin := filepath.Join(home, ".local", "bin", "aihead")
+	bin := filepath.Join(home, ".local", "bin", "peek")
 	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -239,10 +239,10 @@ func TestInstallScriptReplacesExistingBinary(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	b, _ := os.ReadFile(bin)
-	if !strings.Contains(string(b), "aihead-new") || strings.Contains(string(b), "old") {
+	if !strings.Contains(string(b), "peek-new") || strings.Contains(string(b), "old") {
 		t.Errorf("binary not replaced:\n%s", b)
 	}
-	left, _ := filepath.Glob(filepath.Join(filepath.Dir(bin), ".aihead.*"))
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(bin), ".peek.*"))
 	if len(left) != 0 {
 		t.Errorf("temp files left behind: %v", left)
 	}

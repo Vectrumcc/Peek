@@ -66,7 +66,7 @@ export function CredentialsForm({
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
           />
-          <p className="text-xs text-muted-foreground">Printed in the server log: <code className="font-mono">docker compose logs aihead</code></p>
+          <p className="text-xs text-muted-foreground">Printed in the server log: <code className="font-mono">docker compose logs peek</code></p>
         </div>
       )}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

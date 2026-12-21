@@ -1,5 +1,5 @@
-# >>> aihead managed (do not edit) >>>
-[mcp_servers.aihead]
+# >>> peek managed (do not edit) >>>
+[mcp_servers.peek]
 url = "https://hub.example/mcp"
-http_headers = { Authorization = "Bearer aih_mcp_abc" }
-# <<< aihead managed <<<
+http_headers = { Authorization = "Bearer peek_mcp_abc" }
+# <<< peek managed <<<

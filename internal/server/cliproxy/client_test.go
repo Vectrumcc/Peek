@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 type rec struct{ Method, Path, Query, Auth, Body string }
@@ -138,11 +138,11 @@ func TestHealthyAndModelsUseNoManagementKey(t *testing.T) {
 	if err := c.Healthy(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	ms, err := c.Models(context.Background(), "aih_key_x")
+	ms, err := c.Models(context.Background(), "peek_key_x")
 	if err != nil || len(ms) != 1 || ms[0] != (Model{ID: "gpt-mock", OwnedBy: "mock"}) {
 		t.Fatalf("%v %v", ms, err)
 	}
-	if f.reqs[0].Auth != "" || f.reqs[1].Auth != "Bearer aih_key_x" {
+	if f.reqs[0].Auth != "" || f.reqs[1].Auth != "Bearer peek_key_x" {
 		t.Fatalf("%+v", f.reqs)
 	}
 }
@@ -319,7 +319,7 @@ func TestSecretStable(t *testing.T) {
 	db, box := newDB(t)
 	ctx := context.Background()
 	a, err := Secret(ctx, db, box, "internal_key")
-	if err != nil || !strings.HasPrefix(a, "aih_key_") {
+	if err != nil || !strings.HasPrefix(a, "peek_key_") {
 		t.Fatalf("%q %v", a, err)
 	}
 	b, _ := Secret(ctx, db, box, "internal_key")
@@ -332,7 +332,7 @@ func TestSecretStable(t *testing.T) {
 		t.Fatalf("not encrypted: %q", raw)
 	}
 	m, err := Secret(ctx, db, box, "management_key")
-	if err != nil || len(m) != 43 || strings.HasPrefix(m, "aih_") {
+	if err != nil || len(m) != 43 || strings.HasPrefix(m, "peek_") {
 		t.Fatalf("%q %v", m, err)
 	}
 	if _, err := Secret(ctx, db, box, "nope"); err == nil {

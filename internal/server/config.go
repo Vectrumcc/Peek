@@ -5,7 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/deps"
 )
 
 // Config is the server configuration.
@@ -18,24 +18,24 @@ func getenv(k, def string) string {
 	return def
 }
 
-// ConfigFromEnv reads AIHEAD_ADDR, AIHEAD_DATA, AIHEAD_PUBLIC_URL,
-// AIHEAD_SECRET_KEY, AIHEAD_BIN_DIR, AIHEAD_TRUSTED_PROXIES,
-// AIHEAD_CLIPROXY_URL and AIHEAD_CLIPROXY_DIR (default $AIHEAD_DATA/cliproxy).
+// ConfigFromEnv reads PEEK_ADDR, PEEK_DATA, PEEK_PUBLIC_URL,
+// PEEK_SECRET_KEY, PEEK_BIN_DIR, PEEK_TRUSTED_PROXIES,
+// PEEK_CLIPROXY_URL and PEEK_CLIPROXY_DIR (default $PEEK_DATA/cliproxy).
 func ConfigFromEnv() Config {
-	proxies, bad := deps.ParseTrustedProxies(os.Getenv("AIHEAD_TRUSTED_PROXIES"))
+	proxies, bad := deps.ParseTrustedProxies(os.Getenv("PEEK_TRUSTED_PROXIES"))
 	for _, b := range bad {
-		log.Printf("AIHEAD_TRUSTED_PROXIES: ignoring invalid entry %q", b)
+		log.Printf("PEEK_TRUSTED_PROXIES: ignoring invalid entry %q", b)
 	}
-	dataDir := getenv("AIHEAD_DATA", "/data")
+	dataDir := getenv("PEEK_DATA", "/data")
 	return Config{
 		TrustedProxies: proxies,
-		Addr:           getenv("AIHEAD_ADDR", ":8080"),
+		Addr:           getenv("PEEK_ADDR", ":8080"),
 		DataDir:        dataDir,
-		CLIProxyURL:    os.Getenv("AIHEAD_CLIPROXY_URL"),
-		CLIProxyDir:    getenv("AIHEAD_CLIPROXY_DIR", filepath.Join(dataDir, "cliproxy")),
-		PublicURL:      os.Getenv("AIHEAD_PUBLIC_URL"),
-		SecretKeyHex:   os.Getenv("AIHEAD_SECRET_KEY"),
-		BinDir:         getenv("AIHEAD_BIN_DIR", "/app/bin"),
+		CLIProxyURL:    os.Getenv("PEEK_CLIPROXY_URL"),
+		CLIProxyDir:    getenv("PEEK_CLIPROXY_DIR", filepath.Join(dataDir, "cliproxy")),
+		PublicURL:      os.Getenv("PEEK_PUBLIC_URL"),
+		SecretKeyHex:   os.Getenv("PEEK_SECRET_KEY"),
+		BinDir:         getenv("PEEK_BIN_DIR", "/app/bin"),
 		Logf:           log.Printf,
 	}
 }

@@ -11,9 +11,9 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server"
-	"github.com/johannSo/ai-head/internal/server/assign"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server"
+	"github.com/johannSo/Peek/internal/server/assign"
 )
 
 type env struct {
@@ -39,7 +39,7 @@ func newEnv(t *testing.T) *env {
 	}
 	resp.Body.Close()
 	for _, c := range resp.Cookies() {
-		if c.Name == "aihead_session" {
+		if c.Name == "peek_session" {
 			e.cookie = c
 		}
 	}
@@ -53,7 +53,7 @@ func (e *env) do(method, path, body string) (int, string) {
 	e.t.Helper()
 	req, _ := http.NewRequest(method, e.ts.URL+path, strings.NewReader(body))
 	req.AddCookie(e.cookie)
-	req.Header.Set("X-Requested-With", "aihead")
+	req.Header.Set("X-Requested-With", "peek")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		e.t.Fatal(err)

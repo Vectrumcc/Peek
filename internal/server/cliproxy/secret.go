@@ -5,12 +5,12 @@ import (
 	"database/sql"
 	"fmt"
 
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // Secret returns the named stored secret, generating and storing it (encrypted)
-// on first use. Known names: "internal_key" (aih_key_ token) and
+// on first use. Known names: "internal_key" (peek_key_ token) and
 // "management_key" (32 random bytes, base64url). Concurrent first calls agree
 // on one value: the insert is ON CONFLICT DO NOTHING followed by a re-read.
 func Secret(ctx context.Context, db *store.DB, box crypto.Box, name string) (string, error) {
@@ -32,7 +32,7 @@ func Secret(ctx context.Context, db *store.DB, box crypto.Box, name string) (str
 	var gen string
 	switch name {
 	case "internal_key":
-		gen = crypto.NewToken("aih_key_")
+		gen = crypto.NewToken("peek_key_")
 	case "management_key":
 		gen = crypto.NewToken("")
 	default:

@@ -14,17 +14,17 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/assign"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/devices"
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/server/mcpgw"
-	"github.com/johannSo/ai-head/internal/server/skills"
-	"github.com/johannSo/ai-head/internal/server/store"
-	"github.com/johannSo/ai-head/internal/skillpack"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/assign"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/devices"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/mcpgw"
+	"github.com/johannSo/Peek/internal/server/skills"
+	"github.com/johannSo/Peek/internal/server/store"
+	"github.com/johannSo/Peek/internal/skillpack"
 )
 
 var pingEvery = 25 * time.Second

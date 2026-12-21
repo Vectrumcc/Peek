@@ -22,7 +22,7 @@ func LoadOrCreateKey(dataDir, envHex string) ([]byte, error) {
 	if envHex != "" {
 		k, err := hex.DecodeString(strings.TrimSpace(envHex))
 		if err != nil || len(k) != 32 {
-			return nil, errors.New("AIHEAD_SECRET_KEY must be 64 hex characters")
+			return nil, errors.New("PEEK_SECRET_KEY must be 64 hex characters")
 		}
 		return k, nil
 	}

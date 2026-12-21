@@ -1,5 +1,5 @@
 // Package importer collects the skills and MCP entries on this machine that
-// aihead does not manage, for upload to the hub.
+// peek does not manage, for upload to the hub.
 package importer
 
 import (
@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/cli/manifest"
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/skillpack"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/cli/manifest"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/skillpack"
 )
 
 var skillNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -30,8 +30,8 @@ type Result struct {
 func (r Result) Empty() bool { return len(r.Request.Skills) == 0 && len(r.Request.MCPs) == 0 }
 
 // Collect scans the adapters' skills dirs and MCP configs. Skills and MCP
-// entries listed in m, hidden directories, the `aihead` gateway entry
-// (`aihead` and `aihead-*`) and skills over the archive limit are left out.
+// entries listed in m, hidden directories, the `peek` gateway entry
+// (`peek` and `peek-*`) and skills over the archive limit are left out.
 // Skills with the same name in several harnesses are sent once (the first
 // adapter wins). only restricts the scan to one harness; "" means all
 // detected ones.
@@ -166,7 +166,7 @@ func collectMCP(a harness.Adapter, m *manifest.Manifest, res *Result) {
 	}
 	names := make([]string, 0, len(entries))
 	for n := range entries {
-		if owned[n] || n == "aihead" || strings.HasPrefix(n, "aihead-") {
+		if owned[n] || n == "peek" || strings.HasPrefix(n, "peek-") {
 			continue
 		}
 		names = append(names, n)

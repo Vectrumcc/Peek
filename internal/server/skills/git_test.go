@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/skills"
+	"github.com/johannSo/Peek/internal/server/skills"
 )
 
 func gitRun(t *testing.T, dir string, args ...string) {

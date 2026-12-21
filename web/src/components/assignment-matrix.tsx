@@ -128,7 +128,7 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
         title="No harnesses detected"
         description={
           <>
-            Install Claude Code, Codex or OpenCode on this machine, then run <code className="font-mono text-xs">aihead sync</code> so it reports them.
+            Install Claude Code, Codex or OpenCode on this machine, then run <code className="font-mono text-xs">peek sync</code> so it reports them.
           </>
         }
       />

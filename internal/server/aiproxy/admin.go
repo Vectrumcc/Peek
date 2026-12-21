@@ -13,8 +13,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/server/cliproxy"
-	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/cliproxy"
+	"github.com/johannSo/Peek/internal/server/httpx"
 )
 
 // loginProviders are the OAuth providers the sidecar can start a login for.

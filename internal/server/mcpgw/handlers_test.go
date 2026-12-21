@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/mcpgw"
+	"github.com/johannSo/Peek/internal/server/mcpgw"
 )
 
 type mcpJSON struct {
@@ -63,7 +63,7 @@ func TestImportJSONBothShapes(t *testing.T) {
 		"files":{"command":"/nonexistent/fs","args":["--root","/tmp"],"env":{"TOKEN":"t1"}},
 		"Remote API":{"type":"http","url":"http://127.0.0.1:1/mcp","headers":{"Authorization":"Bearer h"}},
 		"old":{"type":"sse","url":"http://127.0.0.1:1/sse"},
-		"aihead":{"command":"x"},
+		"peek":{"command":"x"},
 		"taken":{"command":"x"},
 		"broken":{"command":42},
 		"nothing":{}
@@ -103,7 +103,7 @@ func TestImportJSONBothShapes(t *testing.T) {
 	for _, s := range res.Skipped {
 		reasons[s.Name] = s.Reason
 	}
-	if len(res.Skipped) != 5 || !strings.Contains(reasons["old"], "SSE") || !strings.Contains(reasons["aihead"], "reserved") ||
+	if len(res.Skipped) != 5 || !strings.Contains(reasons["old"], "SSE") || !strings.Contains(reasons["peek"], "reserved") ||
 		!strings.Contains(reasons["taken"], "exists") || reasons["broken"] == "" || reasons["nothing"] == "" {
 		t.Fatalf("skipped = %+v", res.Skipped)
 	}
@@ -178,7 +178,7 @@ func TestSecretsMaskedAndPreserved(t *testing.T) {
 func TestMCPValidation(t *testing.T) {
 	e := newEnv(t)
 	for _, body := range []string{
-		`{"name":"aihead","mode":"remote","transport":"stdio","command":"x"}`,
+		`{"name":"peek","mode":"remote","transport":"stdio","command":"x"}`,
 		`{"name":"Bad Name","mode":"remote","transport":"stdio","command":"x"}`,
 		`{"name":"a","mode":"remote","transport":"stdio"}`,
 		`{"name":"a","mode":"remote","transport":"http","url":"ftp://x"}`,
@@ -193,7 +193,7 @@ func TestMCPValidation(t *testing.T) {
 	var c mcpJSON
 	e.json("POST", "/api/mcp", `{"name":"a","mode":"local","transport":"stdio","command":"x"}`, 201, &c)
 	e.json("POST", "/api/mcp", `{"name":"a","mode":"local","transport":"stdio","command":"x"}`, 409, nil)
-	e.json("PATCH", "/api/mcp/"+c.ID, `{"name":"aihead"}`, 400, nil)
+	e.json("PATCH", "/api/mcp/"+c.ID, `{"name":"peek"}`, 400, nil)
 	e.json("PATCH", "/api/mcp/"+c.ID, `{"transport":"http"}`, 400, nil) // http needs url
 	e.json("PATCH", "/api/mcp/nope", `{"enabled":false}`, 404, nil)
 	e.json("PATCH", "/api/mcp/"+c.ID, `{"env":{"NEW":"••••"}}`, 400, nil) // masked without stored secret
@@ -387,7 +387,7 @@ func TestPatchTakesEffectOnNextCall(t *testing.T) {
 
 func TestFailedTestLogsOnce(t *testing.T) {
 	e := newEnv(t)
-	id := e.addServer("broken", "stdio", "/nonexistent/aihead-test", nil, nil, "", nil)
+	id := e.addServer("broken", "stdio", "/nonexistent/peek-test", nil, nil, "", nil)
 	e.json("POST", "/api/mcp/"+id+"/test", ``, 502, nil)
 	var n int
 	e.s.DB.SQL.QueryRow(`SELECT COUNT(*) FROM activity WHERE kind='mcp'`).Scan(&n)

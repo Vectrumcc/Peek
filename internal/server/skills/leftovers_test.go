@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/agent"
-	"github.com/johannSo/ai-head/internal/server/skills"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/agent"
+	"github.com/johannSo/Peek/internal/server/skills"
 )
 
 func TestConcurrentFilePut(t *testing.T) {

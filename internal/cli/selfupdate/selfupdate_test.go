@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 func useExe(t *testing.T) string {
 	t.Helper()
-	exe := filepath.Join(t.TempDir(), "aihead")
+	exe := filepath.Join(t.TempDir(), "peek")
 	if err := os.WriteFile(exe, []byte("\x7fELFold"), 0o755); err != nil {
 		t.Fatal(err)
 	}

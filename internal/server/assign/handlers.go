@@ -10,11 +10,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // Profile is the JSON shape of a profile.

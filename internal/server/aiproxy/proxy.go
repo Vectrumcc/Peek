@@ -14,11 +14,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/deps"
 )
 
 // MountProxy registers the /v1 and /v1beta endpoints. They authenticate with
-// an aih_key_ (Authorization: Bearer, x-api-key or x-goog-api-key), are
+// a peek_key_ (Authorization: Bearer, x-api-key or x-goog-api-key), are
 // reverse-proxied unchanged to the CLIProxyAPI sidecar, and must be mounted
 // outside the session/CSRF groups.
 func MountProxy(r chi.Router, d *deps.Deps) {
@@ -71,7 +71,7 @@ func clientKey(r *http.Request) string {
 // authenticate resolves the request's key and bumps last_used_at at most once a minute.
 func (a *api) authenticate(r *http.Request) error {
 	key := clientKey(r)
-	if !strings.HasPrefix(key, "aih_key_") {
+	if !strings.HasPrefix(key, "peek_key_") {
 		return ErrBadKey
 	}
 	keyID, _, err := LookupKey(r.Context(), a.d, key)

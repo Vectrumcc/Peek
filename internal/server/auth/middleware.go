@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/devices"
-	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/devices"
+	"github.com/johannSo/Peek/internal/server/httpx"
 )
 
 type ctxKey struct{}
@@ -18,7 +18,7 @@ func UserFrom(ctx context.Context) *User {
 	return u
 }
 
-// RequireSession rejects requests without a valid aihead_session cookie (401).
+// RequireSession rejects requests without a valid peek_session cookie (401).
 func RequireSession(svc *Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,13 +37,13 @@ func RequireSession(svc *Service) func(http.Handler) http.Handler {
 	}
 }
 
-// CSRF requires X-Requested-With: aihead on non-GET/HEAD/OPTIONS requests.
+// CSRF requires X-Requested-With: peek on non-GET/HEAD/OPTIONS requests.
 func CSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
-			if r.Header.Get("X-Requested-With") != "aihead" {
+			if r.Header.Get("X-Requested-With") != "peek" {
 				httpx.Error(w, 403, "missing X-Requested-With header")
 				return
 			}
@@ -52,7 +52,7 @@ func CSRF(next http.Handler) http.Handler {
 	})
 }
 
-// RequireDevice authenticates `Authorization: Bearer aih_dev_...` and puts the
+// RequireDevice authenticates `Authorization: Bearer peek_dev_...` and puts the
 // *devices.Device in the context (devices.FromContext). It lives here but the
 // Device type and token lookup live in package devices (which must not import
 // auth).
@@ -61,7 +61,7 @@ func RequireDevice(d *deps.Deps) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if !ok || !strings.HasPrefix(tok, "aih_dev_") {
+			if !ok || !strings.HasPrefix(tok, "peek_dev_") {
 				httpx.Error(w, 401, "device token required")
 				return
 			}

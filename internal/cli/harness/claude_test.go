@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 func callsText(r *fakeRunner) []byte {
@@ -38,18 +38,18 @@ func testClaudeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	before := readFile(t, state)
 	a := NewClaude(te.Env)
 
-	written, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"aihead", "stale"})
+	written, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"peek", "stale"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameStrings(t, "written", written, []string{"aihead", "files"})
+	sameStrings(t, "written", written, []string{"peek", "files"})
 	golden(t, "claude-code/after_apply.calls", callsText(te.runner))
 	for _, c := range te.runner.calls {
 		argv := strings.Join(c, " ")
 		if strings.Contains(argv, "foreign") || strings.Contains(argv, "weird") {
 			t.Fatalf("foreign entry touched: %v", c)
 		}
-		if strings.Contains(argv, "aih_mcp_") || strings.Contains(argv, "s3cr") {
+		if strings.Contains(argv, "peek_mcp_") || strings.Contains(argv, "s3cr") {
 			t.Fatalf("secret in argv: %v", c)
 		}
 	}
@@ -70,16 +70,16 @@ func testClaudeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	}
 
 	// Entries already equal to the current state cause no exec calls.
-	current := protocol.MCPEntry{Name: "aihead", Type: "http", URL: "https://hub.example/mcp-old",
-		Headers: map[string]string{"Authorization": "Bearer aih_mcp_old"}}
-	written, err = a.ApplyMCP([]protocol.MCPEntry{current}, []string{"aihead"})
+	current := protocol.MCPEntry{Name: "peek", Type: "http", URL: "https://hub.example/mcp-old",
+		Headers: map[string]string{"Authorization": "Bearer peek_mcp_old"}}
+	written, err = a.ApplyMCP([]protocol.MCPEntry{current}, []string{"peek"})
 	if err != nil || len(written) != 0 || len(te.runner.calls) != 0 {
 		t.Fatalf("idempotent apply: written=%v err=%v calls=%v", written, err, te.runner.calls)
 	}
 
 	// An exec failure is reported but does not stop the other items.
-	te.runner.fail = map[string]error{"add-json aihead": errors.New("exit 1")}
-	written, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"aihead"})
+	te.runner.fail = map[string]error{"add-json peek": errors.New("exit 1")}
+	written, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"peek"})
 	if err == nil || strings.Contains(err.Error(), "s3cr") {
 		t.Fatalf("want error without secrets, got %v", err)
 	}
@@ -101,10 +101,10 @@ func testClaudeApplyHTTPWithHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameStrings(t, "written", written, []string{"aihead"})
+	sameStrings(t, "written", written, []string{"peek"})
 	argv, stdin := onlyCall(t, te.runner) // an absent entry is not removed first
-	sameStrings(t, "argv", argv, []string{"claude", "mcp", "add-json", "--scope", "user", "aihead", "-"})
-	if want := `{"type":"http","url":"https://hub.example/mcp","headers":{"Authorization":"Bearer aih_mcp_abc"}}`; stdin != want {
+	sameStrings(t, "argv", argv, []string{"claude", "mcp", "add-json", "--scope", "user", "peek", "-"})
+	if want := `{"type":"http","url":"https://hub.example/mcp","headers":{"Authorization":"Bearer peek_mcp_abc"}}`; stdin != want {
 		t.Fatalf("stdin = %s, want %s", stdin, want)
 	}
 }

@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // Options are the user-supplied login flags.
@@ -181,7 +181,7 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 		case "denied":
 			return errors.New("login denied in the hub")
 		case "expired":
-			return errors.New("login code expired; run `aihead login` again")
+			return errors.New("login code expired; run `peek login` again")
 		default:
 			return fmt.Errorf("unexpected status %q from hub", resp.Status)
 		}

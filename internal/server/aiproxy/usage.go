@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/cliproxy"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/cliproxy"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // Usage accounting.

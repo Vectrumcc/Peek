@@ -10,11 +10,11 @@
         "command": ["foreign-bin", "--flag"],
         "environment": {"TOKEN": "user-secret"}
       },
-      "aihead": {
+      "peek": {
         "type": "remote",
         "url": "https://hub.example/mcp",
         "headers": {
-          "Authorization": "Bearer aih_mcp_abc"
+          "Authorization": "Bearer peek_mcp_abc"
         },
         "oauth": false
       },

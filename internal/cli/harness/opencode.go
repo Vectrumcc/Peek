@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // openCode manages OpenCode v2. Config is JSONC edited with hujson patches;

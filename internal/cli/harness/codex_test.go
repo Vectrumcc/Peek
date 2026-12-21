@@ -8,7 +8,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // mustTOML asserts b parses as TOML and returns the document.
@@ -40,7 +40,7 @@ func testCodexApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameStrings(t, "written", written, []string{"aihead", "files"})
+	sameStrings(t, "written", written, []string{"peek", "files"})
 	got := readFile(t, path)
 	golden(t, "codex/after_apply.toml", got)
 	if !strings.HasPrefix(string(got), string(before)) {
@@ -54,13 +54,13 @@ func testCodexApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	roundTripEntries(t, a, gatewayEntry, stdioEntry)
 
 	// Re-applying the same state is a no-op.
-	written, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"aihead", "files"})
+	written, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"peek", "files"})
 	if err != nil || len(written) != 0 {
 		t.Fatalf("idempotent apply: written=%v err=%v", written, err)
 	}
 
 	// Removing an owned entry keeps the other one.
-	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, []string{"aihead", "files"}); err != nil {
+	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, []string{"peek", "files"}); err != nil {
 		t.Fatal(err)
 	}
 	cur := listMCP(t, a)
@@ -73,12 +73,12 @@ func testCodexApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 
 	// A foreign name is a conflict and never duplicated.
 	foreign := protocol.MCPEntry{Name: "foreign", Type: "http", URL: "https://hub.example/x"}
-	_, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, foreign}, []string{"aihead", "foreign"})
+	_, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, foreign}, []string{"peek", "foreign"})
 	sameStrings(t, "conflicts", conflictNames(t, err), []string{"foreign"})
 	mustTOML(t, readFile(t, path))
 
 	// Removing everything we own restores the original bytes.
-	if _, err := a.ApplyMCP(nil, []string{"aihead"}); err != nil {
+	if _, err := a.ApplyMCP(nil, []string{"peek"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, path); !bytesEqual(got, before) {
@@ -93,8 +93,8 @@ func testCodexApplyHTTPWithHeader(t *testing.T) {
 	}
 	got := readFile(t, path)
 	golden(t, "codex/http.toml", got)
-	srv := mustTOML(t, got)["mcp_servers"].(map[string]any)["aihead"].(map[string]any)
-	if srv["url"] != gatewayEntry.URL || srv["http_headers"].(map[string]any)["Authorization"] != "Bearer aih_mcp_abc" {
+	srv := mustTOML(t, got)["mcp_servers"].(map[string]any)["peek"].(map[string]any)
+	if srv["url"] != gatewayEntry.URL || srv["http_headers"].(map[string]any)["Authorization"] != "Bearer peek_mcp_abc" {
 		t.Fatalf("unexpected entry %v", srv)
 	}
 	if m := fileMode(t, path); m != 0o600 {
@@ -129,13 +129,13 @@ func testCodexAIProxySetUnset(t *testing.T) {
 	got := readFile(t, path)
 	golden(t, "codex/after_aiproxy.toml", got)
 	doc := mustTOML(t, got)
-	if doc["model_provider"] != "aihead" || doc["model"] != "gpt-5.5" {
+	if doc["model_provider"] != "peek" || doc["model"] != "gpt-5.5" {
 		t.Fatalf("top-level keys wrong: %v", doc)
 	}
 	p := doc["model_providers"].(map[string]any)
-	ours := p["aihead"].(map[string]any)
+	ours := p["peek"].(map[string]any)
 	if ours["base_url"] != "https://hub.example/v1" || ours["wire_api"] != "responses" ||
-		ours["http_headers"].(map[string]any)["Authorization"] != "Bearer aih_key_abc" {
+		ours["http_headers"].(map[string]any)["Authorization"] != "Bearer peek_key_abc" {
 		t.Fatalf("provider = %v", ours)
 	}
 	if _, ok := p["other"]; !ok {
@@ -161,10 +161,10 @@ func testCodexAIProxySetUnset(t *testing.T) {
 	if err := a.SetAIProxy(nil); err != nil {
 		t.Fatal(err)
 	}
-	if listMCP(t, a)["aihead"].URL != gatewayEntry.URL {
+	if listMCP(t, a)["peek"].URL != gatewayEntry.URL {
 		t.Fatal("unsetting the proxy dropped the MCP entry")
 	}
-	if _, err := a.ApplyMCP(nil, []string{"aihead"}); err != nil {
+	if _, err := a.ApplyMCP(nil, []string{"peek"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFile(t, path); !bytesEqual(got, before) {
@@ -181,9 +181,9 @@ func testCodexAIProxySetUnset(t *testing.T) {
 		t.Fatal("foreign provider config modified")
 	}
 
-	// A foreign [model_providers.aihead] table is a conflict too.
+	// A foreign [model_providers.peek] table is a conflict too.
 	_, a, path, _ = codexSetup(t, "")
-	writeFile(t, path, []byte("[model_providers.aihead]\nname = \"mine\"\n"), 0o600)
+	writeFile(t, path, []byte("[model_providers.peek]\nname = \"mine\"\n"), 0o600)
 	sameStrings(t, "conflicts", conflictNames(t, a.SetAIProxy(proxyCfg)), []string{AIProxyItem})
 
 	// The user adds their own model_provider after ours was set: our blocks
@@ -196,7 +196,7 @@ func testCodexAIProxySetUnset(t *testing.T) {
 	writeFile(t, path, []byte(withOurs[:end]+user+withOurs[end:]), 0o600)
 	sameStrings(t, "conflicts", conflictNames(t, a.SetAIProxy(proxyCfg)), []string{AIProxyItem})
 	doc = mustTOML(t, readFile(t, path))
-	if doc["model_provider"] != "mine" || dig(doc, "model_providers", "aihead") != nil {
+	if doc["model_provider"] != "mine" || dig(doc, "model_providers", "peek") != nil {
 		t.Fatalf("our proxy blocks not dropped: %v", doc)
 	}
 	if got, want := string(readFile(t, path)), user+string(before); got != want {
@@ -219,7 +219,7 @@ func TestCodexRejectsBrokenFiles(t *testing.T) {
 	_, a, path, _ := codexSetup(t, "")
 
 	// Unterminated managed block: refuse to touch the file.
-	broken := "model = \"x\"\n" + codexBegin + "\n[mcp_servers.aihead]\n"
+	broken := "model = \"x\"\n" + codexBegin + "\n[mcp_servers.peek]\n"
 	writeFile(t, path, []byte(broken), 0o600)
 	if _, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry}, nil); err == nil {
 		t.Fatal("want error for unterminated block")
@@ -246,20 +246,20 @@ func TestCodexRejectsBrokenFiles(t *testing.T) {
 func TestCodexGoldenFullConfig(t *testing.T) {
 	_, a, path, _ := codexSetup(t, "")
 	_, err := a.ApplyMCP([]protocol.MCPEntry{
-		{Name: "aihead", Type: "http", URL: "https://hub.example/mcp",
-			Headers: map[string]string{"Authorization": "Bearer aih_mcp_abc"}},
+		{Name: "peek", Type: "http", URL: "https://hub.example/mcp",
+			Headers: map[string]string{"Authorization": "Bearer peek_mcp_abc"}},
 		{Name: "files", Type: "stdio", Command: "npx", Args: []string{"-y", "@mcp/files"},
 			Env: map[string]string{"TOKEN": "t"}},
 	}, nil)
 	must(t, err)
-	must(t, a.SetAIProxy(&protocol.AIProxyConfig{BaseURL: "https://hub.example", APIKey: "aih_key_abc"}))
+	must(t, a.SetAIProxy(&protocol.AIProxyConfig{BaseURL: "https://hub.example", APIKey: "peek_key_abc"}))
 	got := readFile(t, path)
 	golden(t, "codex/full_0179.toml", got)
 
 	// Invariants Codex needs: model_provider is top-level, before any table.
 	doc := mustTOML(t, got)
-	if doc["model_provider"] != "aihead" {
-		t.Errorf("model_provider = %v, want top-level \"aihead\"", doc["model_provider"])
+	if doc["model_provider"] != "peek" {
+		t.Errorf("model_provider = %v, want top-level \"peek\"", doc["model_provider"])
 	}
 	if i, j := strings.Index(string(got), "model_provider ="), strings.Index(string(got), "["); i < 0 || j < 0 || i > j {
 		t.Errorf("model_provider must precede the first table")

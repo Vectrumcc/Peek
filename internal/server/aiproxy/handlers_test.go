@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 func TestUsageAggregation(t *testing.T) {
@@ -71,7 +71,7 @@ func TestKeysAPI(t *testing.T) {
 	// Secret shown once, prefix listed, device key present.
 	code, k, _ := e.api("POST", "/api/ai/keys", `{"name":"ci"}`)
 	key := k["key"].(string)
-	if code != 201 || !strings.HasPrefix(key, "aih_key_") {
+	if code != 201 || !strings.HasPrefix(key, "peek_key_") {
 		t.Fatalf("%d %v", code, k)
 	}
 	_, _, keys := e.api("GET", "/api/ai/keys", "")

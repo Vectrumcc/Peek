@@ -11,12 +11,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/cli/login"
-	"github.com/johannSo/ai-head/internal/cli/syncer"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/cli/login"
+	"github.com/johannSo/Peek/internal/cli/syncer"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 func newSyncCmd(d Deps) *cobra.Command {
@@ -133,13 +133,13 @@ func firstSync(out io.Writer, d Deps) func(context.Context, login.PostLoginOptio
 	return func(ctx context.Context, o login.PostLoginOptions) error {
 		fmt.Fprintln(out, "Running first sync...")
 		if err := runSync(ctx, out, d, o.Config, false, false); err != nil {
-			fmt.Fprintf(out, "First sync failed: %v\nRun `aihead sync` to retry.\n", err)
+			fmt.Fprintf(out, "First sync failed: %v\nRun `peek sync` to retry.\n", err)
 		}
 		return nil
 	}
 }
 
-// uninstallAll is the default PreLogout hook: remove everything aihead
+// uninstallAll is the default PreLogout hook: remove everything peek
 // installed and forget the manifest and skill cache.
 func uninstallAll(out io.Writer, d Deps) func(context.Context, config.Config) error {
 	return func(ctx context.Context, _ config.Config) error {
@@ -163,7 +163,7 @@ func uninstallAll(out io.Writer, d Deps) func(context.Context, config.Config) er
 	}
 }
 
-// pending runs a dry-run sync for `aihead status`.
+// pending runs a dry-run sync for `peek status`.
 func pending(ctx context.Context, d Deps, cfg config.Config) string {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

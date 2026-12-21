@@ -11,7 +11,7 @@ import (
 
 	"github.com/tailscale/hujson"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // readConfig reads a config file. A missing file is not an error: exists is
@@ -51,7 +51,7 @@ func writeConfig(path string, data []byte, newMode os.FileMode, secret bool) err
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".aihead-*.tmp")
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".peek-*.tmp")
 	if err != nil {
 		return err
 	}

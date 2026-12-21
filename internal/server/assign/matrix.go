@@ -4,8 +4,8 @@ import (
 	"context"
 	"sort"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // Cell is one harness column of a matrix row.

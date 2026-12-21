@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PROJECT="${E2E_PROJECT:-aihead-e2e}"
+PROJECT="${E2E_PROJECT:-peek-e2e}"
 PORT="${E2E_PORT:-18765}"
 HUB="http://127.0.0.1:$PORT"
 WORK="$(mktemp -d)"
@@ -14,9 +14,9 @@ FAILS=0
 
 # docker-compose.yml's `env_file: .env` would leak the repo's .env into the
 # container, so run from a copy of the compose file in WORK (no .env there).
-export AIHEAD_PORT="$PORT"
-export AIHEAD_PUBLIC_URL="$HUB"
-unset AIHEAD_SECRET_KEY AIHEAD_DOMAIN AIHEAD_TLS
+export PEEK_PORT="$PORT"
+export PEEK_PUBLIC_URL="$HUB"
+unset PEEK_SECRET_KEY PEEK_DOMAIN PEEK_TLS
 REAL_HOME="$HOME"
 dc() { HOME="$REAL_HOME" docker compose -p "$PROJECT" --env-file /dev/null --project-directory "$WORK/compose" -f "$WORK/compose/docker-compose.yml" "$@"; }
 
@@ -37,7 +37,7 @@ check() { # check <description> <command...>
 JAR="$WORK/cookies"
 api() { # api METHOD PATH [JSON]
   local m="$1" p="$2"; shift 2
-  curl -fsS -X "$m" -b "$JAR" -c "$JAR" -H 'X-Requested-With: aihead' \
+  curl -fsS -X "$m" -b "$JAR" -c "$JAR" -H 'X-Requested-With: peek' \
     -H 'Content-Type: application/json' ${1:+--data "$1"} "$HUB$p"
 }
 
@@ -49,14 +49,14 @@ echo "== build and start hub + CLIProxyAPI sidecar ($PROJECT on :$PORT)"
 dc build
 dc up -d
 for _ in $(seq 1 60); do
-  [ "$(dc ps --format '{{.Health}}' aihead 2>/dev/null)" = healthy ] && break
+  [ "$(dc ps --format '{{.Health}}' peek 2>/dev/null)" = healthy ] && break
   sleep 1
 done
-check "hub container healthy" test "$(dc ps --format '{{.Health}}' aihead)" = healthy
+check "hub container healthy" test "$(dc ps --format '{{.Health}}' peek)" = healthy
 check "GET /api/version" curl -fsS "$HUB/api/version"
 
 echo "== owner, skill, MCP"
-SETUP_CODE=$(dc logs aihead 2>&1 | grep -o 'first-run setup code: [A-Z]*-[A-Z]*' | tail -1 | awk '{print $NF}')
+SETUP_CODE=$(dc logs peek 2>&1 | grep -o 'first-run setup code: [A-Z]*-[A-Z]*' | tail -1 | awk '{print $NF}')
 check "setup code in hub log" test -n "$SETUP_CODE"
 api POST /api/setup "{\"username\":\"owner\",\"password\":\"e2e-password-123\",\"setupCode\":\"$SETUP_CODE\"}" >/dev/null
 SKILL=e2e-skill        # assigned to claude-code, codex and opencode
@@ -84,7 +84,7 @@ check "manual AI key created" test -n "$AI_KEY" -a "$AI_KEY" != null
 CODE=000
 for _ in $(seq 1 15); do CODE=$(v1code "$AI_KEY"); [ "$CODE" = 200 ] && break; sleep 1; done
 check "GET /v1/models with valid key -> 200 (got $CODE)" test "$CODE" = 200
-check "GET /v1/models with bogus key -> 401" test "$(v1code aih_key_bogus)" = 401
+check "GET /v1/models with bogus key -> 401" test "$(v1code peek_key_bogus)" = 401
 api DELETE "/api/ai/keys/$AI_KEY_ID" >/dev/null
 CODE=000
 for _ in $(seq 1 5); do CODE=$(v1code "$AI_KEY"); [ "$CODE" = 401 ] && break; sleep 1; done
@@ -127,13 +127,13 @@ json.dump(doc, open(path, "w"))
 PY
 chmod +x "$FAKE/claude"
 export PATH="$BIN:$FAKE:/usr/local/bin:/usr/bin:/bin"
-curl -fsSL "$HUB/install.sh" | AIHEAD_INSTALL_DIR="$BIN" sh
-check "aihead installed" test -x "$BIN/aihead"
+curl -fsSL "$HUB/install.sh" | PEEK_INSTALL_DIR="$BIN" sh
+check "peek installed" test -x "$BIN/peek"
 HUB_VER=$(curl -fsS "$HUB/api/version" | jq -r .version)
-check "aihead version ($HUB_VER) matches hub" bash -c "'$BIN/aihead' version | grep -q '$HUB_VER'"
+check "peek version ($HUB_VER) matches hub" bash -c "'$BIN/peek' version | grep -q '$HUB_VER'"
 
 echo "== login and approve"
-aihead login --server "$HUB" --no-daemon >"$WORK/login.out" 2>&1 &
+peek login --server "$HUB" --no-daemon >"$WORK/login.out" 2>&1 &
 LOGIN_PID=$!
 CODE=""
 for _ in $(seq 1 30); do
@@ -167,11 +167,11 @@ CLAUDE_JSON="$HOME/.claude.json"
 CLAUDE_LOG="$HOME/claude-calls.log"
 CODEX_CFG="$HOME/.codex/config.toml"
 OC_CFG="$XDG_CONFIG_HOME/opencode/opencode.json"
-codex_block() { sed -n '/# >>> aihead managed/,/# <<< aihead managed/p' "$CODEX_CFG"; }
+codex_block() { sed -n '/# >>> peek managed/,/# <<< peek managed/p' "$CODEX_CFG"; }
 
 echo "== assign and sync"
 assign include
-aihead sync >"$WORK/sync.out" 2>&1 || { cat "$WORK/sync.out"; fail "aihead sync"; }
+peek sync >"$WORK/sync.out" 2>&1 || { cat "$WORK/sync.out"; fail "peek sync"; }
 check "claude-code skill file" test -f "$HOME/.claude/skills/$SKILL/SKILL.md"
 check "claude mcp add-json called" grep -q "^mcp add-json --scope user $MCP -$" "$CLAUDE_LOG"
 check "claude.json has MCP entry" jq -e ".mcpServers.\"$MCP\"" "$CLAUDE_JSON"
@@ -183,7 +183,7 @@ check "opencode MCP entry" jq -e ".mcp.servers.\"$MCP\"" "$OC_CFG"
 
 echo "== unassign and sync"
 assign inherit
-aihead sync >"$WORK/sync2.out" 2>&1 || { cat "$WORK/sync2.out"; fail "aihead sync after unassign"; }
+peek sync >"$WORK/sync2.out" 2>&1 || { cat "$WORK/sync2.out"; fail "peek sync after unassign"; }
 check "claude-code skill removed" test ! -e "$HOME/.claude/skills/$SKILL"
 check "claude mcp remove called" grep -q "^mcp remove --scope user $MCP$" "$CLAUDE_LOG"
 check "claude.json MCP removed" bash -c "! jq -e '.mcpServers.\"$MCP\"' '$CLAUDE_JSON'"
@@ -194,9 +194,9 @@ check "opencode MCP removed" bash -c "! jq -e '.mcp.servers.\"$MCP\"' '$OC_CFG'"
 
 echo "== logout"
 assign include
-aihead sync >/dev/null 2>&1 || { fail "aihead sync before logout"; }
+peek sync >/dev/null 2>&1 || { fail "peek sync before logout"; }
 check "claude MCP present before logout" jq -e ".mcpServers.\"$MCP\"" "$CLAUDE_JSON"
-aihead logout >"$WORK/logout.out" 2>&1 || { cat "$WORK/logout.out"; fail "aihead logout"; }
+peek logout >"$WORK/logout.out" 2>&1 || { cat "$WORK/logout.out"; fail "peek logout"; }
 check "claude MCP gone after logout" bash -c "! jq -e '.mcpServers.\"$MCP\"' '$CLAUDE_JSON'"
 check "codex MCP gone after logout" bash -c "! grep -q 'mcp_servers.$MCP' '$CODEX_CFG' 2>/dev/null"
 check "opencode MCP gone after logout" bash -c "! jq -e '.mcp.servers.\"$MCP\"' '$OC_CFG' 2>/dev/null"

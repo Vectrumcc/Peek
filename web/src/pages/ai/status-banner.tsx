@@ -15,7 +15,7 @@ export function StatusBanner() {
   const s = status.data
   if (!s) return null
   let message: string | null = null
-  if (!s.configured) message = 'AI proxy not configured — set AIHEAD_CLIPROXY_URL or use the compose file'
+  if (!s.configured) message = 'AI proxy not configured — set PEEK_CLIPROXY_URL or use the compose file'
   else if (!s.healthy) message = `CLIProxyAPI isn't responding: ${s.error || 'no answer'}`
   else if (/management key/i.test(s.error)) message = s.error
   if (!message) return null

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 func TestListPagesThroughSameMillisecond(t *testing.T) {

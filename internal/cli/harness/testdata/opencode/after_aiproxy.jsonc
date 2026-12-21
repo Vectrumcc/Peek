@@ -22,13 +22,13 @@
       "settings": {
         "timeout": 600000,
         "baseURL": "https://hub.example/v1",
-        "apiKey": "aih_key_abc"
+        "apiKey": "peek_key_abc"
       }
     },
     "openai": {
       "settings": {
         "baseURL": "https://hub.example/v1",
-        "apiKey": "aih_key_abc"
+        "apiKey": "peek_key_abc"
       }
     }
   }

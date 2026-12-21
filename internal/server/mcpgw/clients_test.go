@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/server/mcpgw"
+	"github.com/johannSo/Peek/internal/server/mcpgw"
 )
 
 func TestClientsCRUD(t *testing.T) {
@@ -50,7 +50,7 @@ func TestClientsCRUD(t *testing.T) {
 	e.json("PATCH", "/api/clients/nope", `{"name":"x"}`, 404, nil)
 	e.json("POST", "/api/clients/nope/rotate", "", 404, nil)
 
-	// A client may also hold an aih_mcp_ token; delete removes it.
+	// A client may also hold a peek_mcp_ token; delete removes it.
 	if _, err := mcpgw.TokenFor(t.Context(), e.s.Deps, mcpgw.OwnerClient, c.ID, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +90,12 @@ func TestClientSnippets(t *testing.T) {
 		t.Fatalf("url = %q", res.URL)
 	}
 	s := res.Snippets
-	want := `claude mcp add --scope user --transport http aihead-my-laptop ` + url + ` --header "Authorization: Bearer <TOKEN>"`
+	want := `claude mcp add --scope user --transport http peek-my-laptop ` + url + ` --header "Authorization: Bearer <TOKEN>"`
 	if s["claude-code"] != want {
 		t.Fatalf("claude-code = %q", s["claude-code"])
 	}
 
-	wantCodex := "[mcp_servers.aihead-my-laptop]\nurl = \"" + url + "\"\nhttp_headers = { Authorization = \"Bearer <TOKEN>\" }\n"
+	wantCodex := "[mcp_servers.peek-my-laptop]\nurl = \"" + url + "\"\nhttp_headers = { Authorization = \"Bearer <TOKEN>\" }\n"
 	if s["codex"] != wantCodex {
 		t.Fatalf("codex = %q", s["codex"])
 	}
@@ -113,7 +113,7 @@ func TestClientSnippets(t *testing.T) {
 	if err := json.Unmarshal([]byte(s["opencode"]), &oc); err != nil {
 		t.Fatalf("opencode: %v", err)
 	}
-	o := oc.MCP.Servers["aihead-my-laptop"]
+	o := oc.MCP.Servers["peek-my-laptop"]
 	if o.Type != "remote" || o.URL != url || o.Headers["Authorization"] != "Bearer <TOKEN>" || o.OAuth == nil || *o.OAuth ||
 		!strings.Contains(s["opencode"], "\n  ") || strings.Contains(s["opencode"], "\\u003c") {
 		t.Fatalf("opencode = %s", s["opencode"])
@@ -132,7 +132,7 @@ func TestClientSnippets(t *testing.T) {
 	}
 	e.json("GET", "/api/clients/nope/snippets", "", 404, nil)
 
-	if got := mcpgw.SnippetEntryName("!!!"); got != "aihead-client" {
+	if got := mcpgw.SnippetEntryName("!!!"); got != "peek-client" {
 		t.Fatalf("entry name = %q", got)
 	}
 }

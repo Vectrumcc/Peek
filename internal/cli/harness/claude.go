@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // claude manages Claude Code. MCP entries go through `claude mcp` (user
@@ -195,7 +195,7 @@ func (c *claude) SetAIProxy(cfg *protocol.AIProxyConfig) error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	return writeConfig(path, ensureNewline(doc.bytes()), 0o600, cfg != nil) // holds the aih_key_ token
+	return writeConfig(path, ensureNewline(doc.bytes()), 0o600, cfg != nil) // holds the peek_key_ token
 }
 
 func ensureNewline(b []byte) []byte {

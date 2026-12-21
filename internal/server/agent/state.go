@@ -11,12 +11,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/aiproxy"
-	"github.com/johannSo/ai-head/internal/server/assign"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/mcpgw"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/aiproxy"
+	"github.com/johannSo/Peek/internal/server/assign"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/mcpgw"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // GatewayName is the name of the gateway entry written into harnesses.

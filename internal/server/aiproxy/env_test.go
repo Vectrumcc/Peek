@@ -12,19 +12,19 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/cliproxy"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/events"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/cliproxy"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/events"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 type env struct {
 	t   *testing.T
 	d   *deps.Deps
 	srv *httptest.Server
-	key string // device d1's aih_key_
+	key string // device d1's peek_key_
 }
 
 // newEnv builds hub deps with one device (d1) and its key. d.AI is nil.

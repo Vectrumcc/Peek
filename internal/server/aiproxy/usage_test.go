@@ -67,7 +67,7 @@ func TestUsagePollerAttributesDevice(t *testing.T) {
 	f.queue = []string{
 		rec(e.key, "x1", "r1", "claude-sonnet-5-5", "sonnet-alias"),
 		rec(internal, "x2", "r2", "claude-sonnet-5-5", ""),
-		rec("aih_key_unknown", "x3", "r3", "m", ""),
+		rec("peek_key_unknown", "x3", "r3", "m", ""),
 	}
 	if err := PollUsage(context.Background(), e.d); err != nil {
 		t.Fatal(err)

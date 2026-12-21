@@ -17,11 +17,11 @@ import (
 	"sort"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/cli/manifest"
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/cli/manifest"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // Client is the part of the hub API a sync needs (*hubclient.Client).
@@ -68,7 +68,7 @@ const (
 )
 
 const (
-	msgConflict     = "exists and is not managed by aihead"
+	msgConflict     = "exists and is not managed by peek"
 	msgProvided     = "provided via ~/.claude/skills"
 	msgNotInstalled = "harness not installed; entry left in config"
 )
@@ -593,7 +593,7 @@ func fingerprint(files []string) map[string]string {
 	return out
 }
 
-// backup copies each config file to <file>.aihead.bak once, before our
+// backup copies each config file to <file>.peek.bak once, before our
 // first write to it. The first backup is the user's original and is never
 // overwritten. A file missing at that point is recorded too: there was
 // nothing to preserve, and whatever appears later is our own content.
@@ -602,7 +602,7 @@ func (r *runner) backup(files []string) error {
 		if slices.Contains(r.m.BackedUp, f) {
 			continue
 		}
-		bak := f + ".aihead.bak"
+		bak := f + ".peek.bak"
 		if !exists(bak) {
 			data, err := os.ReadFile(f)
 			switch {

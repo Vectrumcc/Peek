@@ -3,7 +3,7 @@
   "mcp": {
     "servers": {
       // v2 remote with an OAuth object: valid, but not our shape
-      "aihead": {
+      "peek": {
         "type": "remote",
         "url": "https://user.example/mcp",
         "oauth": {"clientId": "abc", "scope": "tools"}

@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/config"
 )
 
 func newLogoutCmd(d Deps) *cobra.Command {

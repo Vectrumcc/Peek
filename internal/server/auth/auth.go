@@ -15,16 +15,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/devices"
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/server/ratelimit"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/devices"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/ratelimit"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 const (
-	CookieName      = "aihead_session"
+	CookieName      = "peek_session"
 	SessionTTL      = 30 * 24 * time.Hour
 	MinPasswordLen  = 8
 	maxLoginFails   = 10
@@ -155,7 +155,7 @@ func (s *Service) Login(ctx context.Context, user, pass string) (string, error) 
 }
 
 func (s *Service) newSession(ctx context.Context, userID string) (string, error) {
-	tok := crypto.NewToken("aih_ses_")
+	tok := crypto.NewToken("peek_ses_")
 	_, err := s.db.SQL.ExecContext(ctx, `INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?,?,?)`,
 		crypto.HashToken(tok), userID, time.Now().Add(SessionTTL).UnixMilli())
 	if err != nil {

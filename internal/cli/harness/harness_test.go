@@ -13,7 +13,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files in testdata")
@@ -22,7 +22,7 @@ var update = flag.Bool("update", false, "rewrite golden files in testdata")
 type fakeRunner struct {
 	calls [][]string
 	stdin []string         // stdin of each call, "" if none
-	fail  map[string]error // keyed by "<subcommand> <name>", e.g. "add-json aihead"
+	fail  map[string]error // keyed by "<subcommand> <name>", e.g. "add-json peek"
 }
 
 func (f *fakeRunner) run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
@@ -148,14 +148,14 @@ func sameStrings(t *testing.T, what string, got, want []string) {
 
 var (
 	gatewayEntry = protocol.MCPEntry{
-		Name: "aihead", Type: "http", URL: "https://hub.example/mcp",
-		Headers: map[string]string{"Authorization": "Bearer aih_mcp_abc"},
+		Name: "peek", Type: "http", URL: "https://hub.example/mcp",
+		Headers: map[string]string{"Authorization": "Bearer peek_mcp_abc"},
 	}
 	stdioEntry = protocol.MCPEntry{
 		Name: "files", Type: "stdio", Command: "npx", Args: []string{"-y", "@mcp/files", "/tmp"},
 		Env: map[string]string{"API_TOKEN": "s3cr\"et", "DEBUG": "1"},
 	}
-	proxyCfg = &protocol.AIProxyConfig{BaseURL: "https://hub.example", APIKey: "aih_key_abc"}
+	proxyCfg = &protocol.AIProxyConfig{BaseURL: "https://hub.example", APIKey: "peek_key_abc"}
 )
 
 func TestAllInProtocolOrder(t *testing.T) {

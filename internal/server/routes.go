@@ -5,20 +5,20 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/agent"
-	"github.com/johannSo/ai-head/internal/server/aiproxy"
-	"github.com/johannSo/ai-head/internal/server/assign"
-	"github.com/johannSo/ai-head/internal/server/auth"
-	"github.com/johannSo/ai-head/internal/server/dashboard"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/devices"
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/server/install"
-	"github.com/johannSo/ai-head/internal/server/mcpgw"
-	"github.com/johannSo/ai-head/internal/server/settings"
-	"github.com/johannSo/ai-head/internal/server/skills"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/agent"
+	"github.com/johannSo/Peek/internal/server/aiproxy"
+	"github.com/johannSo/Peek/internal/server/assign"
+	"github.com/johannSo/Peek/internal/server/auth"
+	"github.com/johannSo/Peek/internal/server/dashboard"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/devices"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/install"
+	"github.com/johannSo/Peek/internal/server/mcpgw"
+	"github.com/johannSo/Peek/internal/server/settings"
+	"github.com/johannSo/Peek/internal/server/skills"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // Layout: feature packages import only internal/server/deps (never package
@@ -51,17 +51,17 @@ func buildRouter(d *deps.Deps, authSvc *auth.Service, mcpMgr *mcpgw.Manager, gw 
 		settings.Mount(s, d.Settings, d.PublicURL, d.Events.NotifyAll)
 	})
 
-	// Device-bearer (agent) group: bearer aih_dev_ token, no cookie/CSRF.
+	// Device-bearer (agent) group: bearer peek_dev_ token, no cookie/CSRF.
 	r.Group(func(a chi.Router) {
 		a.Use(auth.RequireDevice(d))
 		agent.Mount(a, d)
 	})
 
-	// MCP gateway: its own bearer auth (aih_mcp_ / aih_cli_), no cookie/CSRF.
+	// MCP gateway: its own bearer auth (peek_mcp_ / peek_cli_), no cookie/CSRF.
 	r.Handle("/mcp", gw)
 	r.Handle("/mcp/", gw)
 
-	// AI proxy: its own key auth (aih_key_ via Bearer or x-api-key), no cookie/CSRF.
+	// AI proxy: its own key auth (peek_key_ via Bearer or x-api-key), no cookie/CSRF.
 	aiproxy.MountProxy(r, d)
 
 	r.NotFound(spaHandler(d.Cfg.DistFS))

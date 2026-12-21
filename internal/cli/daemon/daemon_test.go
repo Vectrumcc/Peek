@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 func fast(o Options) Options {
@@ -219,9 +219,9 @@ func fakeSystemd(t *testing.T, haveCtl bool) (*Systemd, *[]call) {
 }
 
 func TestUnitFileContent(t *testing.T) {
-	u := UnitFile("/home/me/.local/bin/aihead", nil)
+	u := UnitFile("/home/me/.local/bin/peek", nil)
 	for _, want := range []string{
-		"ExecStart=/home/me/.local/bin/aihead daemon\n", "Restart=always\n", "RestartSec=5\n",
+		"ExecStart=/home/me/.local/bin/peek daemon\n", "Restart=always\n", "RestartSec=5\n",
 		"RestartPreventExitStatus=3\n", "WantedBy=default.target\n",
 	} {
 		if !strings.Contains(u, want) {
@@ -231,13 +231,13 @@ func TestUnitFileContent(t *testing.T) {
 	if strings.Contains(u, "Environment=") {
 		t.Errorf("unexpected env:\n%s", u)
 	}
-	if q := UnitFile("/opt/my dir/aihead", nil); !strings.Contains(q, `ExecStart="/opt/my dir/aihead" daemon`) {
+	if q := UnitFile("/opt/my dir/peek", nil); !strings.Contains(q, `ExecStart="/opt/my dir/peek" daemon`) {
 		t.Errorf("path with space not quoted:\n%s", q)
 	}
 }
 
 func TestUnitFileEnvironment(t *testing.T) {
-	u := UnitFile("/bin/aihead", []EnvVar{{"PATH", "/home/me/.local/bin:/usr/bin"}, {"CODEX_HOME", `/w ei"rd\100%`}})
+	u := UnitFile("/bin/peek", []EnvVar{{"PATH", "/home/me/.local/bin:/usr/bin"}, {"CODEX_HOME", `/w ei"rd\100%`}})
 	for _, want := range []string{
 		"Environment=\"PATH=/home/me/.local/bin:/usr/bin\"\n",
 		`Environment="CODEX_HOME=/w ei\"rd\\100%%"` + "\n",
@@ -258,7 +258,7 @@ func TestInstallCapturesEnvironment(t *testing.T) {
 		"XDG_DATA_HOME": "/home/me/data", "HOME": "/home/me", "AWS_SECRET": "x", "XDG_CONFIG_HOME": "bad\nvalue",
 	}
 	s.Getenv = func(k string) string { return env[k] }
-	if err := s.Install(context.Background(), "/bin/aihead"); err != nil {
+	if err := s.Install(context.Background(), "/bin/peek"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(s.UnitPath())
@@ -275,7 +275,7 @@ func TestInstallCapturesEnvironment(t *testing.T) {
 	}
 	// Re-login rewrites the unit with the new environment.
 	env["PATH"] = "/new/bin"
-	if err := s.Install(context.Background(), "/bin/aihead"); err != nil {
+	if err := s.Install(context.Background(), "/bin/peek"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ = os.ReadFile(s.UnitPath())
@@ -286,14 +286,14 @@ func TestInstallCapturesEnvironment(t *testing.T) {
 
 func TestSystemdInstallUninstall(t *testing.T) {
 	s, calls := fakeSystemd(t, true)
-	if err := s.Install(context.Background(), "/bin/aihead"); err != nil {
+	if err := s.Install(context.Background(), "/bin/peek"); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(s.UnitPath())
-	if err != nil || !strings.Contains(string(b), "ExecStart=/bin/aihead daemon") {
+	if err != nil || !strings.Contains(string(b), "ExecStart=/bin/peek daemon") {
 		t.Fatalf("unit: %v %s", err, b)
 	}
-	want := []call{{"systemctl", "--user daemon-reload"}, {"systemctl", "--user enable --now aihead.service"}, {"systemctl", "--user restart aihead.service"}}
+	want := []call{{"systemctl", "--user daemon-reload"}, {"systemctl", "--user enable --now peek.service"}, {"systemctl", "--user restart peek.service"}}
 	if fmt.Sprint(*calls) != fmt.Sprint(want) {
 		t.Fatalf("calls = %v", *calls)
 	}
@@ -301,7 +301,7 @@ func TestSystemdInstallUninstall(t *testing.T) {
 	if err := s.Uninstall(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want = []call{{"systemctl", "--user disable --now aihead.service"}, {"systemctl", "--user daemon-reload"}}
+	want = []call{{"systemctl", "--user disable --now peek.service"}, {"systemctl", "--user daemon-reload"}}
 	if fmt.Sprint(*calls) != fmt.Sprint(want) {
 		t.Fatalf("uninstall calls = %v", *calls)
 	}
@@ -317,7 +317,7 @@ func TestSystemdInstallUninstall(t *testing.T) {
 
 func TestSystemdUnavailable(t *testing.T) {
 	s, calls := fakeSystemd(t, false)
-	if err := s.Install(context.Background(), "/bin/aihead"); err != ErrSystemdUnavailable {
+	if err := s.Install(context.Background(), "/bin/peek"); err != ErrSystemdUnavailable {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := os.Stat(s.UnitPath()); err != nil {
@@ -398,7 +398,7 @@ func TestDaemonBackoffResetsAfterStableConnection(t *testing.T) {
 
 func TestUninstallWarnsWhenDisableFails(t *testing.T) {
 	s, _ := fakeSystemd(t, true)
-	if err := s.Install(context.Background(), "/bin/aihead"); err != nil {
+	if err := s.Install(context.Background(), "/bin/peek"); err != nil {
 		t.Fatal(err)
 	}
 	s.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {

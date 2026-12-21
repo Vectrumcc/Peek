@@ -16,7 +16,7 @@ func (e *env) lanStart(id string) startResp {
 	req, _ := http.NewRequest("POST", e.ts.URL+"/api/mcp/servers/"+id+"/oauth/start", nil)
 	req.Host = "192.168.2.114:8090"
 	req.AddCookie(e.cookie)
-	req.Header.Set("X-Requested-With", "aihead")
+	req.Header.Set("X-Requested-With", "peek")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		e.t.Fatal(err)

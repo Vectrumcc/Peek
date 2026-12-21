@@ -1,19 +1,19 @@
-# >>> aihead managed (do not edit) >>>
-model_provider = "aihead"
-# <<< aihead managed <<<
-# >>> aihead managed (do not edit) >>>
-[mcp_servers.aihead]
-url = "https://hub.example/mcp"
-http_headers = { Authorization = "Bearer aih_mcp_abc" }
-
+# >>> peek managed (do not edit) >>>
+model_provider = "peek"
+# <<< peek managed <<<
+# >>> peek managed (do not edit) >>>
 [mcp_servers.files]
 command = "npx"
 args = ["-y", "@mcp/files"]
 env = { TOKEN = "t" }
 
-[model_providers.aihead]
-name = "aihead"
+[mcp_servers.peek]
+url = "https://hub.example/mcp"
+http_headers = { Authorization = "Bearer peek_mcp_abc" }
+
+[model_providers.peek]
+name = "peek"
 base_url = "https://hub.example/v1"
 wire_api = "responses"
-http_headers = { Authorization = "Bearer aih_key_abc" }
-# <<< aihead managed <<<
+http_headers = { Authorization = "Bearer peek_key_abc" }
+# <<< peek managed <<<

@@ -10,8 +10,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server"
-	"github.com/johannSo/ai-head/internal/server/dashboard"
+	"github.com/johannSo/Peek/internal/server"
+	"github.com/johannSo/Peek/internal/server/dashboard"
 )
 
 type env struct {
@@ -33,7 +33,7 @@ func newEnv(t *testing.T, publicURL string) *env {
 	e := &env{t: t, s: s, ts: ts}
 	resp, _ := e.do("POST", "/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`)
 	for _, c := range resp.Cookies() {
-		if c.Name == "aihead_session" {
+		if c.Name == "peek_session" {
 			e.cookie = c
 		}
 	}
@@ -48,7 +48,7 @@ func (e *env) do(method, path, body string) (*http.Response, string) {
 	req, _ := http.NewRequest(method, e.ts.URL+path, strings.NewReader(body))
 	if e.cookie != nil {
 		req.AddCookie(e.cookie)
-		req.Header.Set("X-Requested-With", "aihead")
+		req.Header.Set("X-Requested-With", "peek")
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

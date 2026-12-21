@@ -29,7 +29,7 @@ export default function DevicesListPage() {
 
   return (
     <>
-      <PageHeader title="Devices" description="Machines running the aihead CLI." />
+      <PageHeader title="Devices" description="Machines running the Peek CLI (peek)." />
       {devices.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : devices.isError ? (

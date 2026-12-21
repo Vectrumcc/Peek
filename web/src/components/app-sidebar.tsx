@@ -18,6 +18,7 @@ import {
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { Brand } from '@/components/brand'
 import { useTheme, type Theme } from '@/components/theme'
 import {
   DropdownMenu,
@@ -79,10 +80,7 @@ export function AppSidebar() {
   return (
     <Sidebar>
       <SidebarHeader>
-        <div className="flex items-center gap-2 px-2 py-1.5">
-          <span className="grid size-6 place-items-center rounded-md bg-primary font-mono text-xs font-semibold text-primary-foreground">ah</span>
-          <span className="font-semibold tracking-tight">ai-head</span>
-        </div>
+        <Brand className="px-2 py-1" />
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>

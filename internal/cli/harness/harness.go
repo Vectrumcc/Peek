@@ -2,8 +2,8 @@
 // CLIs of the supported coding harnesses (Claude Code, Codex, OpenCode).
 //
 // Adapters only ever touch what the caller says they own: MCP entries named
-// in `owned`, AI-proxy settings carrying an aih_key_ token, and (Codex) the
-// aihead marker blocks. Everything else in a harness config is foreign and is
+// in `owned`, AI-proxy settings carrying a peek_key_ token, and (Codex) the
+// peek marker blocks. Everything else in a harness config is foreign and is
 // preserved; a desired item that collides with a foreign one is reported as a
 // *ConflictError and skipped.
 package harness
@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // Runner executes an external command with stdin (nil = none) and returns
@@ -76,7 +76,7 @@ type Adapter interface {
 	AIProxyFiles() []string
 	// ListMCP returns all current MCP entries, ours and foreign.
 	ListMCP() (map[string]protocol.MCPEntry, error)
-	// CurrentAIProxy returns the AI-proxy settings we (an aih_key_ token)
+	// CurrentAIProxy returns the AI-proxy settings we (a peek_key_ token)
 	// have in the harness config, or nil if there are none, they are the
 	// user's own, or they are inconsistent.
 	CurrentAIProxy() (*protocol.AIProxyConfig, error)
@@ -101,7 +101,7 @@ func (e *ConflictError) Error() string {
 
 // ourKeyPrefix marks AI-proxy keys issued by the hub; settings holding any
 // other token belong to the user.
-const ourKeyPrefix = "aih_key_"
+const ourKeyPrefix = "peek_key_"
 
 func isOurKey(s string) bool { return strings.HasPrefix(s, ourKeyPrefix) }
 

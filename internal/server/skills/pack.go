@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/skillpack"
+	"github.com/johannSo/Peek/internal/skillpack"
 )
 
 // File is one file of a skill (see skillpack.File).

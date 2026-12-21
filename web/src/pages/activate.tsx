@@ -26,7 +26,7 @@ function CodeEntry() {
   return (
     <>
       <h1 className="mb-1 text-xl font-semibold tracking-tight">Activate a device</h1>
-      <p className="mb-5 text-sm text-muted-foreground">Enter the code shown by <code className="font-mono text-foreground">aihead login</code> on the machine.</p>
+      <p className="mb-5 text-sm text-muted-foreground">Enter the code shown by <code className="font-mono text-foreground">peek login</code> on the machine.</p>
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="code">Device code</Label>
@@ -84,7 +84,7 @@ function Decision({ code }: { code: string }) {
     if (e instanceof ApiError && e.status === 404) {
       return (
         <>
-          <Result ok={false} title="Code not found" text="No device is waiting with this code. Check it against your terminal, or run aihead login again for a new one." />
+          <Result ok={false} title="Code not found" text="No device is waiting with this code. Check it against your terminal, or run peek login again for a new one." />
           <Button variant="outline" className="mt-4 w-full" onClick={() => window.location.assign('/activate')}>Enter a different code</Button>
         </>
       )
@@ -104,10 +104,10 @@ function Decision({ code }: { code: string }) {
   const p = pending.data
   if (p.status !== 'pending') {
     const used = {
-      expired: ['Code expired', 'This code has expired. Run aihead login again for a new one.'],
+      expired: ['Code expired', 'This code has expired. Run peek login again for a new one.'],
       approved: ['Code already used', 'This code was already approved. The device is connected or connecting.'],
-      denied: ['Code already used', 'This code was already denied. Run aihead login again to start over.'],
-    }[p.status] ?? ['Code is no longer pending', `This code is ${p.status}. Run aihead login again.`]
+      denied: ['Code already used', 'This code was already denied. Run peek login again to start over.'],
+    }[p.status] ?? ['Code is no longer pending', `This code is ${p.status}. Run peek login again.`]
     return <Result ok={false} title={used[0]} text={used[1]} />
   }
 

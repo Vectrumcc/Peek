@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/login"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/login"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 func isolate(t *testing.T) {

@@ -14,8 +14,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/mcpgw"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/mcpgw"
 )
 
 // bearerRT adds an Authorization header to every request.
@@ -91,7 +91,7 @@ func (e *env) newClient(name string, servers ...access) clientJSON {
 	e.t.Helper()
 	var c clientJSON
 	e.json("POST", "/api/clients", jsonStr(map[string]any{"name": name, "servers": servers}), 201, &c)
-	if !strings.HasPrefix(c.Token, "aih_cli_") {
+	if !strings.HasPrefix(c.Token, "peek_cli_") {
 		e.t.Fatalf("token = %q", c.Token)
 	}
 	return c
@@ -352,7 +352,7 @@ func TestBadToken401(t *testing.T) {
 	e := newEnv(t)
 	fake := e.addServer("fake", "stdio", stdioFake, nil, nil, "", nil)
 	c := e.newClient("c", access{MCPID: fake})
-	for _, tok := range []string{"", "aih_cli_nope", "aih_mcp_nope", "aih_dev_nope", "garbage"} {
+	for _, tok := range []string{"", "peek_cli_nope", "peek_mcp_nope", "peek_dev_nope", "garbage"} {
 		resp := rawStatus(t, e, tok)
 		if resp.StatusCode != 401 || !strings.HasPrefix(resp.Header.Get("WWW-Authenticate"), "Bearer") {
 			t.Fatalf("token %q: %d %q", tok, resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
@@ -385,7 +385,7 @@ func TestRotateInvalidatesOldToken(t *testing.T) {
 		Token string `json:"token"`
 	}
 	e.json("POST", "/api/clients/"+c.ID+"/rotate", "", 200, &rot)
-	if rot.Token == c.Token || !strings.HasPrefix(rot.Token, "aih_cli_") {
+	if rot.Token == c.Token || !strings.HasPrefix(rot.Token, "peek_cli_") {
 		t.Fatalf("rotated token = %q", rot.Token)
 	}
 	if resp := rawStatus(t, e, c.Token); resp.StatusCode != 401 {

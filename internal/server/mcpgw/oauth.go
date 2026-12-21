@@ -19,8 +19,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // OAuth timing knobs; package vars so tests can shorten them.
@@ -186,7 +186,7 @@ func probe(ctx context.Context, serverURL string) []oauthex.Challenge {
 // status and headers.
 func probeStatus(ctx context.Context, serverURL string) (int, http.Header, error) {
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",`+
-		`"capabilities":{},"clientInfo":{"name":"aihead","version":%q}}}`, version.Version)
+		`"capabilities":{},"clientInfo":{"name":"peek","version":%q}}}`, version.Version)
 	ctx, cancel := context.WithTimeout(ctx, OAuthDiscoveryTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, serverURL, strings.NewReader(body))
@@ -286,7 +286,7 @@ func registerClient(ctx context.Context, asm *oauthex.AuthServerMeta, redirectUR
 		GrantTypes:              []string{"authorization_code", "refresh_token"},
 		ResponseTypes:           []string{"code"},
 		TokenEndpointAuthMethod: method,
-		ClientName:              "ai-head",
+		ClientName:              "Peek",
 	}, discoveryClient())
 }
 

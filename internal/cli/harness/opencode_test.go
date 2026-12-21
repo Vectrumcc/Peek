@@ -9,7 +9,7 @@ import (
 
 	"github.com/tailscale/hujson"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // mustJSONC asserts b parses as JSONC and returns the standardized document.
@@ -58,7 +58,7 @@ func testOpenCodeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameStrings(t, "written", written, []string{"aihead", "files"})
+	sameStrings(t, "written", written, []string{"peek", "files"})
 	got := readFile(t, path)
 	golden(t, "opencode/after_apply.jsonc", got)
 	doc := mustJSONC(t, got)
@@ -72,7 +72,7 @@ func testOpenCodeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 		t.Fatalf("ListMCP misses foreign/deprecated entries: %+v", cur)
 	}
 
-	written, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"aihead", "files"})
+	written, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry}, []string{"peek", "files"})
 	if err != nil || len(written) != 0 {
 		t.Fatalf("idempotent apply: written=%v err=%v", written, err)
 	}
@@ -83,10 +83,10 @@ func testOpenCodeApplyAddsAndRemovesOwnedOnly(t *testing.T) {
 	// Foreign names, including the deprecated mcp.<name> shape, are conflicts.
 	legacy := protocol.MCPEntry{Name: "legacy", Type: "http", URL: "https://hub.example/x"}
 	foreign := protocol.MCPEntry{Name: "foreign", Type: "http", URL: "https://hub.example/y"}
-	_, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry, legacy, foreign}, []string{"aihead", "files"})
+	_, err = a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, stdioEntry, legacy, foreign}, []string{"peek", "files"})
 	sameStrings(t, "conflicts", conflictNames(t, err), []string{"legacy", "foreign"})
 
-	if _, err := a.ApplyMCP(nil, []string{"aihead", "files"}); err != nil {
+	if _, err := a.ApplyMCP(nil, []string{"peek", "files"}); err != nil {
 		t.Fatal(err)
 	}
 	if after := readFile(t, path); !bytesEqual(after, before) {
@@ -108,9 +108,9 @@ func testOpenCodeApplyHTTPWithHeader(t *testing.T) {
 	}
 	doc := mustJSONC(t, got)
 	if dig(doc, "$schema") != "https://opencode.ai/config.json" ||
-		dig(doc, "mcp", "servers", "aihead", "type") != "remote" ||
-		dig(doc, "mcp", "servers", "aihead", "oauth") != false ||
-		dig(doc, "mcp", "servers", "aihead", "headers", "Authorization") != "Bearer aih_mcp_abc" {
+		dig(doc, "mcp", "servers", "peek", "type") != "remote" ||
+		dig(doc, "mcp", "servers", "peek", "oauth") != false ||
+		dig(doc, "mcp", "servers", "peek", "headers", "Authorization") != "Bearer peek_mcp_abc" {
 		t.Fatalf("unexpected doc %v", doc)
 	}
 	if m := fileMode(t, path); m != 0o600 {
@@ -147,7 +147,7 @@ func testOpenCodeAIProxySetUnset(t *testing.T) {
 	doc := mustJSONC(t, got)
 	for _, p := range []string{"anthropic", "openai"} {
 		if dig(doc, "providers", p, "settings", "baseURL") != "https://hub.example/v1" ||
-			dig(doc, "providers", p, "settings", "apiKey") != "aih_key_abc" {
+			dig(doc, "providers", p, "settings", "apiKey") != "peek_key_abc" {
 			t.Fatalf("%s settings = %v", p, dig(doc, "providers", p))
 		}
 	}
@@ -186,14 +186,14 @@ func TestOpenCodeUndecodableEntriesAreForeign(t *testing.T) {
 	odd := protocol.MCPEntry{Name: "odd", Type: "stdio", Command: "x"}
 	future := protocol.MCPEntry{Name: "future", Type: "http", URL: "https://hub.example/f"}
 	written, err := a.ApplyMCP([]protocol.MCPEntry{gatewayEntry, odd, future}, nil)
-	sameStrings(t, "conflicts", conflictNames(t, err), []string{"aihead", "odd", "future"})
+	sameStrings(t, "conflicts", conflictNames(t, err), []string{"peek", "odd", "future"})
 	sameStrings(t, "written", written, nil)
 	if !bytesEqual(readFile(t, path), before) {
 		t.Fatalf("foreign entries modified:\n%s", readFile(t, path))
 	}
 
 	cur := listMCP(t, a)
-	if e := cur["aihead"]; e.Type != "http" || e.URL != "https://user.example/mcp" {
+	if e := cur["peek"]; e.Type != "http" || e.URL != "https://user.example/mcp" {
 		t.Fatalf("oauth entry listed as %+v", e)
 	}
 	if e := cur["odd"]; e.Command != "single-string-command" || len(e.Args) != 0 || e.Env["PORT"] != "8080" {

@@ -7,14 +7,16 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server"
-	"github.com/johannSo/ai-head/internal/server/aiproxy"
-	"github.com/johannSo/ai-head/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server"
+	"github.com/johannSo/Peek/internal/server/aiproxy"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 func TestShutdownEndsDeviceStreamsPromptly(t *testing.T) {
@@ -23,7 +25,7 @@ func TestShutdownEndsDeviceStreamsPromptly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.DB.SQL.Exec(`INSERT INTO devices(id,name,token_hash,harnesses,created_at) VALUES('d1','box',?,'[]',1)`,
-		crypto.HashToken("aih_dev_tok")); err != nil {
+		crypto.HashToken("peek_dev_tok")); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -36,7 +38,7 @@ func TestShutdownEndsDeviceStreamsPromptly(t *testing.T) {
 	go func() { done <- s.Serve(ctx, ln) }()
 
 	req, _ := http.NewRequest("GET", "http://"+ln.Addr().String()+"/api/agent/events", nil)
-	req.Header.Set("Authorization", "Bearer aih_dev_tok")
+	req.Header.Set("Authorization", "Bearer peek_dev_tok")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +86,8 @@ func TestSidecarSetupFailureIsReported(t *testing.T) {
 func TestInvalidPublicURLFailsStartupNamingVariable(t *testing.T) {
 	for _, u := range []string{"hub.example.com", "ftp://hub", "http://hub/app", "http://hub?x=1", "http://hub#f", "/relative"} {
 		_, err := server.New(server.Config{DataDir: t.TempDir(), PublicURL: u})
-		if err == nil || !strings.Contains(err.Error(), "AIHEAD_PUBLIC_URL") {
-			t.Errorf("PublicURL %q: err = %v, want one naming AIHEAD_PUBLIC_URL", u, err)
+		if err == nil || !strings.Contains(err.Error(), "PEEK_PUBLIC_URL") {
+			t.Errorf("PublicURL %q: err = %v, want one naming PEEK_PUBLIC_URL", u, err)
 		}
 	}
 	for _, u := range []string{"", "https://hub.example.com", "http://hub:8080/"} {
@@ -128,4 +130,32 @@ func TestRunClosesDBOnceAndCloseIsIdempotent(t *testing.T) {
 		t.Fatal("DB still open after a failed Run")
 	}
 	s.Close() // second close is a no-op, must not panic
+}
+
+func TestRenamesLegacyDatabase(t *testing.T) {
+	dir := t.TempDir()
+	old, err := store.Open(filepath.Join(dir, "aihead.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.SQL.Exec(`INSERT INTO settings(key, value) VALUES('legacy-marker', 'kept')`); err != nil {
+		t.Fatal(err)
+	}
+	old.SQL.Close()
+
+	s, err := server.New(server.Config{DataDir: dir, DistFS: fstest.MapFS{"index.html": {Data: []byte("spa")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { s.MCP.Close(); s.DB.SQL.Close() }()
+	var v string
+	if err := s.DB.SQL.QueryRow(`SELECT value FROM settings WHERE key='legacy-marker'`).Scan(&v); err != nil || v != "kept" {
+		t.Fatalf("legacy data not carried over: %q %v", v, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "aihead.db")); !os.IsNotExist(err) {
+		t.Fatalf("aihead.db still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, server.DBFile)); err != nil {
+		t.Fatal(err)
+	}
 }

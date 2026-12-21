@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 export type Theme = 'light' | 'dark' | 'system'
-const KEY = 'aihead-theme'
+const KEY = 'peek-theme'
 
 interface Ctx {
   theme: Theme

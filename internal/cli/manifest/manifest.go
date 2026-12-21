@@ -9,13 +9,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // FileName is the manifest's name inside the data dir.
 const FileName = "manifest.json"
 
-// Manifest is the set of items aihead manages per harness.
+// Manifest is the set of items peek manages per harness.
 type Manifest struct {
 	// Revision is the desired-state revision of the last applied sync.
 	Revision string `json:"revision"`
@@ -27,7 +27,7 @@ type Manifest struct {
 	MCP map[protocol.Harness][]string `json:"mcp"`
 	// AIProxy is true where we set the AI-proxy settings.
 	AIProxy map[protocol.Harness]bool `json:"aiProxy"`
-	// BackedUp lists config files already copied to <file>.aihead.bak.
+	// BackedUp lists config files already copied to <file>.peek.bak.
 	BackedUp []string `json:"backedUp"`
 }
 

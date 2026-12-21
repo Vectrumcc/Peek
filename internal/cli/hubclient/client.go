@@ -1,4 +1,4 @@
-// Package hubclient talks to the ai-head hub from the CLI.
+// Package hubclient talks to the Peek hub from the CLI.
 package hubclient
 
 import (
@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // ErrUnauthorized is returned when the hub answers 401.
@@ -116,7 +116,7 @@ func (c *Client) newRequest(ctx context.Context, method, target string, body any
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "aihead/"+version.Version)
+	req.Header.Set("User-Agent", "peek/"+version.Version)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -262,7 +262,7 @@ func (c *Client) DownloadSkill(ctx context.Context, skillURL string) ([]byte, er
 
 // DownloadBinary fetches the CLI binary for a Linux arch (amd64|arm64).
 func (c *Client) DownloadBinary(ctx context.Context, arch string) ([]byte, error) {
-	target, err := c.resolve("/dl/aihead-linux-" + url.PathEscape(arch))
+	target, err := c.resolve("/dl/peek-linux-" + url.PathEscape(arch))
 	if err != nil {
 		return nil, err
 	}

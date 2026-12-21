@@ -10,7 +10,7 @@ import (
 
 func TestWriteConfigIfMissing(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cp")
-	w, err := WriteConfigIfMissing(dir, "mgmt-secret", "aih_key_internal")
+	w, err := WriteConfigIfMissing(dir, "mgmt-secret", "peek_key_internal")
 	if err != nil || !w {
 		t.Fatalf("written=%v err=%v", w, err)
 	}
@@ -26,7 +26,7 @@ func TestWriteConfigIfMissing(t *testing.T) {
 	}
 	b, _ := os.ReadFile(p)
 	for _, want := range []string{"usage-statistics-enabled: true", "disable-control-panel: true", `"mgmt-secret"`,
-		"api-keys:\n  - \"aih_key_internal\"", `auth-dir: "/cliproxy/auths"`, "port: 8317", "allow-remote: true"} {
+		"api-keys:\n  - \"peek_key_internal\"", `auth-dir: "/cliproxy/auths"`, "port: 8317", "allow-remote: true"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("config missing %q:\n%s", want, b)
 		}

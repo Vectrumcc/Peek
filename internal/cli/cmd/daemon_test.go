@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/cli/selfupdate"
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/cli/selfupdate"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 type fakeDaemon struct {
@@ -35,7 +35,7 @@ func (f *fakeDaemon) Uninstall(context.Context) error {
 	*f.log = append(*f.log, "uninstall")
 	return nil
 }
-func (f *fakeDaemon) UnitPath() string { return "/units/aihead.service" }
+func (f *fakeDaemon) UnitPath() string { return "/units/peek.service" }
 
 func noExecAdapters(t *testing.T, home string) func() ([]harness.Adapter, error) {
 	env := harness.Env{
@@ -59,13 +59,13 @@ func TestLoginInstallsDaemon(t *testing.T) {
 		Detect:   func() []protocol.Harness { return nil },
 		Adapters: noExecAdapters(t, home),
 		Daemon:   &fakeDaemon{log: &log},
-		Exe:      func() (string, error) { return "/opt/aihead", nil },
+		Exe:      func() (string, error) { return "/opt/peek", nil },
 	}
 	out, err := run(t, d, "login", "--server", srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(log, ";") != "install /opt/aihead" || !strings.Contains(out, "enable-linger") {
+	if strings.Join(log, ";") != "install /opt/peek" || !strings.Contains(out, "enable-linger") {
 		t.Fatalf("log=%v out=%q", log, out)
 	}
 
@@ -83,13 +83,13 @@ func TestLoginDaemonFailureDoesNotFailLogin(t *testing.T) {
 		Detect:   func() []protocol.Harness { return nil },
 		Adapters: noExecAdapters(t, os.Getenv("HOME")),
 		Daemon:   &fakeDaemon{log: &log, installErr: errors.New("systemctl not found")},
-		Exe:      func() (string, error) { return "/opt/aihead", nil },
+		Exe:      func() (string, error) { return "/opt/peek", nil },
 	}
 	out, err := run(t, d, "login", "--server", srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"systemctl not found", "aihead daemon", "/units/aihead.service", "enable-linger"} {
+	for _, want := range []string{"systemctl not found", "peek daemon", "/units/peek.service", "enable-linger"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -162,7 +162,7 @@ func TestImportCommand(t *testing.T) {
 
 func TestUpdateCommand(t *testing.T) {
 	isolate(t)
-	exe := filepath.Join(t.TempDir(), "aihead")
+	exe := filepath.Join(t.TempDir(), "peek")
 	os.WriteFile(exe, []byte("\x7fELFold"), 0o755)
 	oldExe, oldV := selfupdate.ExePath, version.Version
 	selfupdate.ExePath = func() (string, error) { return exe, nil }
@@ -207,7 +207,7 @@ func TestUpdateCommand(t *testing.T) {
 func TestExitCodeRevoked(t *testing.T) {
 	var b bytes.Buffer
 	err := errors.Join(errors.New("x"), hubclient.ErrUnauthorized)
-	if code := exitCode(&b, err); code != 3 || !strings.Contains(b.String(), "device was revoked on the hub; run `aihead login` again") {
+	if code := exitCode(&b, err); code != 3 || !strings.Contains(b.String(), "device was revoked on the hub; run `peek login` again") {
 		t.Fatalf("code=%d out=%q", code, b.String())
 	}
 	if exitCode(&b, errors.New("boom")) != 1 || exitCode(&b, nil) != 0 {

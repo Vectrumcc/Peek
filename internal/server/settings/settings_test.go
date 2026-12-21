@@ -11,7 +11,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server"
+	"github.com/johannSo/Peek/internal/server"
 )
 
 func TestSettingsAPI(t *testing.T) {
@@ -27,7 +27,7 @@ func TestSettingsAPI(t *testing.T) {
 		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
 		if cookie != nil {
 			req.AddCookie(cookie)
-			req.Header.Set("X-Requested-With", "aihead")
+			req.Header.Set("X-Requested-With", "peek")
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -35,7 +35,7 @@ func TestSettingsAPI(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		for _, c := range resp.Cookies() {
-			if c.Name == "aihead_session" {
+			if c.Name == "peek_session" {
 				cookie = c
 			}
 		}
@@ -111,7 +111,7 @@ func TestEffectivePublicURLForwardedProto(t *testing.T) {
 				if cookie != nil {
 					req.AddCookie(cookie)
 				}
-				req.Header.Set("X-Requested-With", "aihead")
+				req.Header.Set("X-Requested-With", "peek")
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Fatal(err)
@@ -125,7 +125,7 @@ func TestEffectivePublicURLForwardedProto(t *testing.T) {
 			resp, _ := do("POST", "/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`, nil)
 			var cookie *http.Cookie
 			for _, c := range resp.Cookies() {
-				if c.Name == "aihead_session" {
+				if c.Name == "peek_session" {
 					cookie = c
 				}
 			}

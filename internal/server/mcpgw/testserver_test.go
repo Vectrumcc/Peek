@@ -16,7 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/johannSo/ai-head/internal/server"
+	"github.com/johannSo/Peek/internal/server"
 )
 
 // stdioFake is the path of the built testdata/stdiofake binary.
@@ -84,7 +84,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, s: s, ts: ts}
 	resp, _ := e.do("POST", "/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`)
 	for _, c := range resp.Cookies() {
-		if c.Name == "aihead_session" {
+		if c.Name == "peek_session" {
 			e.cookie = c
 		}
 	}
@@ -100,7 +100,7 @@ func (e *env) do(method, path, body string) (*http.Response, string) {
 	req.Header.Set("Content-Type", "application/json")
 	if e.cookie != nil {
 		req.AddCookie(e.cookie)
-		req.Header.Set("X-Requested-With", "aihead")
+		req.Header.Set("X-Requested-With", "peek")
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

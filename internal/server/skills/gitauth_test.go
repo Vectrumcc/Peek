@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/skills"
+	"github.com/johannSo/Peek/internal/server/skills"
 )
 
 func TestSplitGitURL(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/deps"
 )
 
 // Authentication modes of remote HTTP servers (mcp_servers.auth).

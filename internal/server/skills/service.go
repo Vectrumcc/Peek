@@ -10,12 +10,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/assign"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/assign"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/store"
 
-	"github.com/johannSo/ai-head/internal/skillpack"
+	"github.com/johannSo/Peek/internal/skillpack"
 )
 
 var (

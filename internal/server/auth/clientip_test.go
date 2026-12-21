@@ -6,9 +6,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/johannSo/ai-head/internal/server"
-	"github.com/johannSo/ai-head/internal/server/auth"
-	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server"
+	"github.com/johannSo/Peek/internal/server/auth"
+	"github.com/johannSo/Peek/internal/server/deps"
 )
 
 func TestClientIP(t *testing.T) {

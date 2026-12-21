@@ -29,7 +29,7 @@ const URL_PLACEHOLDER: Record<KeyKind, string> = {
   gemini: 'Leave empty for the official API',
   'openai-compat': 'https://openrouter.ai/api/v1',
 }
-const NOTICE_KEY = 'aihead.ai.v1KeysNoticeDismissed'
+const NOTICE_KEY = 'peek.ai.v1KeysNoticeDismissed'
 
 function AddDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()

@@ -7,11 +7,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/cli/importer"
-	"github.com/johannSo/ai-head/internal/cli/manifest"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/cli/importer"
+	"github.com/johannSo/Peek/internal/cli/manifest"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 func newImportCmd(d Deps) *cobra.Command {
@@ -20,7 +20,7 @@ func newImportCmd(d Deps) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "import",
 		Short: "Upload skills and MCP servers found on this machine to the hub",
-		Long: "Upload skills and MCP servers that aihead does not manage to the hub's library.\n" +
+		Long: "Upload skills and MCP servers that peek does not manage to the hub's library.\n" +
 			"Nothing changes locally; assign the imported items to devices in the hub's UI.",
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {

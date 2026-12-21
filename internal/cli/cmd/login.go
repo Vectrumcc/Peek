@@ -3,7 +3,7 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/johannSo/ai-head/internal/cli/login"
+	"github.com/johannSo/Peek/internal/cli/login"
 )
 
 func addLoginFlags(c *cobra.Command, o *login.Options) {
@@ -32,7 +32,7 @@ func newLoginCmd(d Deps) *cobra.Command {
 	var o login.Options
 	c := &cobra.Command{
 		Use:   "login",
-		Short: "Link this machine to an ai-head hub",
+		Short: "Link this machine to a Peek hub",
 		Args:  cobra.NoArgs,
 		RunE:  func(c *cobra.Command, _ []string) error { return runLogin(c, o, d) },
 	}

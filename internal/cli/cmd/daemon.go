@@ -13,13 +13,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/daemon"
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/cli/login"
-	"github.com/johannSo/ai-head/internal/cli/selfupdate"
-	"github.com/johannSo/ai-head/internal/cli/syncer"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/daemon"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/cli/login"
+	"github.com/johannSo/Peek/internal/cli/selfupdate"
+	"github.com/johannSo/Peek/internal/cli/syncer"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // DaemonCtl installs and removes the background service.
@@ -80,7 +80,7 @@ func runDaemon(ctx context.Context, d Deps, cfg config.Config, lg *log.Logger) e
 	}
 	client := hubclient.New(cfg)
 	rec := &recordingClient{Client: client}
-	lg.Printf("aihead daemon started (hub %s, device %s)", cfg.Server, cfg.DeviceName)
+	lg.Printf("peek daemon started (hub %s, device %s)", cfg.Server, cfg.DeviceName)
 	err = daemon.Run(ctx, daemon.Options{
 		Events: client.Events,
 		Sync: func(ctx context.Context) (daemon.Outcome, error) {
@@ -99,7 +99,7 @@ func runDaemon(ctx context.Context, d Deps, cfg config.Config, lg *log.Logger) e
 	case errors.Is(err, daemon.ErrUpdated):
 		return nil // exit 0: systemd restarts the new binary
 	case errors.Is(err, hubclient.ErrUnauthorized):
-		lg.Printf("device was revoked on the hub; exiting (run `aihead login` again)")
+		lg.Printf("device was revoked on the hub; exiting (run `peek login` again)")
 	}
 	return err
 }
@@ -129,8 +129,8 @@ func installDaemon(ctx context.Context, out io.Writer, d Deps) {
 	}
 	if err != nil {
 		fmt.Fprintf(out, "Could not set up the systemd service: %v\n", err)
-		fmt.Fprintln(out, "Keep this machine in sync by running `aihead daemon` in the background,")
-		fmt.Fprintf(out, "or install the unit file at %s and run `systemctl --user enable --now aihead.service`.\n", ctl.UnitPath())
+		fmt.Fprintln(out, "Keep this machine in sync by running `peek daemon` in the background,")
+		fmt.Fprintf(out, "or install the unit file at %s and run `systemctl --user enable --now peek.service`.\n", ctl.UnitPath())
 		fmt.Fprintln(out, lingerHint)
 		return
 	}

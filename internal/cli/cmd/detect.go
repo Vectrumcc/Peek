@@ -1,8 +1,8 @@
 package cmd
 
 import (
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // detectHarnesses lists the harnesses installed on this machine. Without a

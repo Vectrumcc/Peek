@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // ErrUpdated is returned by Run after the binary was replaced; the caller

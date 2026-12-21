@@ -155,7 +155,7 @@ export default function DeviceDetailPage() {
             <ConfirmDialog
               trigger={<Button variant="outline" size="sm"><Trash2Icon /> Revoke</Button>}
               title={`Revoke ${d.name}?`}
-              description="The device loses access immediately and its assignments are deleted. Skills and MCP entries already installed stay on the machine until you run aihead logout there."
+              description="The device loses access immediately and its assignments are deleted. Skills and MCP entries already installed stay on the machine until you run peek logout there."
               confirmLabel="Revoke"
               onConfirm={() => revoke.mutate()}
             />

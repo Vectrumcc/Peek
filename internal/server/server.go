@@ -14,17 +14,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/aiproxy"
-	"github.com/johannSo/ai-head/internal/server/auth"
-	"github.com/johannSo/ai-head/internal/server/cliproxy"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/events"
-	"github.com/johannSo/ai-head/internal/server/mcpgw"
-	"github.com/johannSo/ai-head/internal/server/settings"
-	"github.com/johannSo/ai-head/internal/server/skills"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/aiproxy"
+	"github.com/johannSo/Peek/internal/server/auth"
+	"github.com/johannSo/Peek/internal/server/cliproxy"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/events"
+	"github.com/johannSo/Peek/internal/server/mcpgw"
+	"github.com/johannSo/Peek/internal/server/settings"
+	"github.com/johannSo/Peek/internal/server/skills"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 type Server struct {
@@ -40,7 +40,7 @@ type Server struct {
 // New opens the store, loads the secret key and builds the router.
 func New(cfg Config) (*Server, error) {
 	if cfg.PublicURL != "" && !settings.ValidPublicURL(cfg.PublicURL) {
-		return nil, fmt.Errorf("AIHEAD_PUBLIC_URL %q: must be an absolute http(s) URL without a path or query", cfg.PublicURL)
+		return nil, fmt.Errorf("PEEK_PUBLIC_URL %q: must be an absolute http(s) URL without a path or query", cfg.PublicURL)
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
@@ -49,7 +49,10 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := store.Open(filepath.Join(cfg.DataDir, "aihead.db"))
+	if err := renameLegacyDB(cfg.DataDir); err != nil {
+		return nil, fmt.Errorf("rename database: %w", err)
+	}
+	db, err := store.Open(filepath.Join(cfg.DataDir, DBFile))
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +93,7 @@ func (s *Server) Handler() http.Handler { return s.handler }
 // SetupCode is the first-run setup code ("" once the owner exists).
 func (s *Server) SetupCode() string { return s.Auth.SetupCode() }
 
-// setupSidecar prepares the CLIProxyAPI sidecar when AIHEAD_CLIPROXY_URL is
+// setupSidecar prepares the CLIProxyAPI sidecar when PEEK_CLIPROXY_URL is
 // set: stored secrets, config.yaml (first start only) and the management
 // client. It never contacts the sidecar; a failure leaves d.AI nil so /v1
 // answers 503 instead of stopping the hub.
@@ -167,6 +170,27 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	return nil
+}
+
+// DBFile is the hub database inside the data directory.
+const DBFile = "peek.db"
+
+// renameLegacyDB moves a database from before the rename to Peek (aihead.db,
+// with its -wal and -shm files) to DBFile, unless DBFile already exists.
+func renameLegacyDB(dir string) error {
+	if _, err := os.Stat(filepath.Join(dir, DBFile)); err == nil {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(dir, "aihead.db")); err != nil {
+		return nil
+	}
+	for _, suffix := range []string{"-wal", "-shm", ""} { // the main file last: a half-done move retries
+		from, to := filepath.Join(dir, "aihead.db"+suffix), filepath.Join(dir, DBFile+suffix)
+		if err := os.Rename(from, to); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }

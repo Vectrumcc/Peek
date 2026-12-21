@@ -22,13 +22,13 @@ base_url = "https://other.example/v1"
 
 [profiles.work]
 model = "o3"
-# >>> aihead managed (do not edit) >>>
-[mcp_servers.aihead]
-url = "https://hub.example/mcp"
-http_headers = { Authorization = "Bearer aih_mcp_abc" }
-
+# >>> peek managed (do not edit) >>>
 [mcp_servers.files]
 command = "npx"
 args = ["-y", "@mcp/files", "/tmp"]
 env = { API_TOKEN = "s3cr\"et", DEBUG = "1" }
-# <<< aihead managed <<<
+
+[mcp_servers.peek]
+url = "https://hub.example/mcp"
+http_headers = { Authorization = "Bearer peek_mcp_abc" }
+# <<< peek managed <<<

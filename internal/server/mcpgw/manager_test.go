@@ -12,7 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/johannSo/ai-head/internal/server/mcpgw"
+	"github.com/johannSo/Peek/internal/server/mcpgw"
 )
 
 func toolNames(ts []*mcp.Tool) []string {
@@ -34,7 +34,7 @@ func setVar(t *testing.T, p *time.Duration, v time.Duration) {
 func TestStdioToolsAndCall(t *testing.T) {
 	e := newEnv(t)
 	t.Setenv("STDIOFAKE_CONTAINER", "from-container")
-	t.Setenv("AIHEAD_TEST_SECRET", "hub-only")
+	t.Setenv("PEEK_TEST_SECRET", "hub-only")
 	id := e.addServer("fake", "stdio", stdioFake, nil, map[string]string{"FAKE_SECRET": "s3cret"}, "", nil)
 	m := e.s.MCP
 	changed := make(chan string, 8)
@@ -75,8 +75,8 @@ func TestStdioToolsAndCall(t *testing.T) {
 	if got := call("getenv", `{"name":"STDIOFAKE_CONTAINER"}`); got != "from-container" {
 		t.Fatalf("container env = %q", got)
 	}
-	if got := call("getenv", `{"name":"AIHEAD_TEST_SECRET"}`); got != "" {
-		t.Fatalf("hub AIHEAD_* env leaked to the child: %q", got)
+	if got := call("getenv", `{"name":"PEEK_TEST_SECRET"}`); got != "" {
+		t.Fatalf("hub PEEK_* env leaked to the child: %q", got)
 	}
 
 	// Upstream tools/list_changed → cache refreshed → OnToolsChanged fired.
@@ -105,7 +105,7 @@ func TestStdioToolsAndCall(t *testing.T) {
 func TestToolsServedFromPersistedCache(t *testing.T) {
 	e := newEnv(t)
 	// A command that cannot start: tools must come from the persisted cache.
-	id := e.addServer("cached", "stdio", "/nonexistent/aihead-test", nil, nil, "", nil)
+	id := e.addServer("cached", "stdio", "/nonexistent/peek-test", nil, nil, "", nil)
 	e.exec(`UPDATE mcp_servers SET status='ok', tools_cache=? WHERE id=?`,
 		`[{"name":"t1","description":"d","inputSchema":{"type":"object"}}]`, id)
 	tools, err := e.s.MCP.Tools(context.Background(), id)

@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/shellwords"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/shellwords"
 )
 
 // Draft is a server body read from a pasted install command or config

@@ -4,7 +4,7 @@
   "env": {
     "DISABLE_TELEMETRY": "1",
     "ANTHROPIC_BASE_URL": "https://hub.example",
-    "ANTHROPIC_AUTH_TOKEN": "aih_key_abc"
+    "ANTHROPIC_AUTH_TOKEN": "peek_key_abc"
   },
   "hooks": {
     "Stop": []

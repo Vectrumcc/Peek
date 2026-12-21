@@ -9,12 +9,12 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/cliproxy"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/events"
-	"github.com/johannSo/ai-head/internal/server/settings"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/cliproxy"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/events"
+	"github.com/johannSo/Peek/internal/server/settings"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // Config is the server configuration (aliased as server.Config).
@@ -23,14 +23,14 @@ type Config struct {
 	DataDir      string
 	PublicURL    string
 	SecretKeyHex string
-	BinDir       string // dir with aihead-linux-{amd64,arm64} (AIHEAD_BIN_DIR, default /app/bin)
+	BinDir       string // dir with peek-linux-{amd64,arm64} (PEEK_BIN_DIR, default /app/bin)
 	DistFS       fs.FS  // built SPA root (contains index.html); may be nil
-	// TrustedProxies (AIHEAD_TRUSTED_PROXIES): reverse proxies whose
+	// TrustedProxies (PEEK_TRUSTED_PROXIES): reverse proxies whose
 	// X-Forwarded-For is believed when deriving the client IP.
 	TrustedProxies []netip.Prefix
-	// CLIProxyURL (AIHEAD_CLIPROXY_URL) is the sidecar base URL; empty = not configured.
+	// CLIProxyURL (PEEK_CLIPROXY_URL) is the sidecar base URL; empty = not configured.
 	CLIProxyURL string
-	// CLIProxyDir (AIHEAD_CLIPROXY_DIR) holds the sidecar's config.yaml and auths/.
+	// CLIProxyDir (PEEK_CLIPROXY_DIR) holds the sidecar's config.yaml and auths/.
 	CLIProxyDir string
 	// Logf receives operator-facing startup messages such as the first-run
 	// setup code. nil discards them (tests); ConfigFromEnv sets log.Printf.
@@ -65,6 +65,6 @@ type Deps struct {
 	Events    *events.Hub
 	Activity  *activity.Log
 	Settings  *settings.Store
-	// AI is the CLIProxyAPI sidecar client; nil when AIHEAD_CLIPROXY_URL is unset.
+	// AI is the CLIProxyAPI sidecar client; nil when PEEK_CLIPROXY_URL is unset.
 	AI *cliproxy.Client
 }

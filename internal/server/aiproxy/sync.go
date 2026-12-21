@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/cliproxy"
-	"github.com/johannSo/ai-head/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/cliproxy"
+	"github.com/johannSo/Peek/internal/server/deps"
 )
 
 // Loop timings (variables so tests can shorten them).
@@ -52,7 +52,7 @@ type syncState struct {
 const MgmtRejected = "CLIProxyAPI rejected the management key"
 
 // SetSetupError records why the sidecar client could not be set up at startup
-// (AIHEAD_CLIPROXY_URL was set but Secret/config writing failed).
+// (PEEK_CLIPROXY_URL was set but Secret/config writing failed).
 func SetSetupError(d *deps.Deps, msg string) {
 	s := stateOf(d)
 	s.mu.Lock()

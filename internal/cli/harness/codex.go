@@ -26,17 +26,17 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // Codex config.toml is never round-tripped: everything we own lives in
 // marker blocks, the rest of the file is kept byte for byte. The top block
 // holds the top-level model_provider key (TOML needs it before any table),
-// the bottom block our [mcp_servers.*] and [model_providers.aihead] tables.
+// the bottom block our [mcp_servers.*] and [model_providers.peek] tables.
 const (
-	codexBegin       = "# >>> aihead managed (do not edit) >>>"
-	codexEnd         = "# <<< aihead managed <<<"
-	codexProviderID  = "aihead"
+	codexBegin       = "# >>> peek managed (do not edit) >>>"
+	codexEnd         = "# <<< peek managed <<<"
+	codexProviderID  = "peek"
 	codexAuthPrefix  = "Bearer "
 	codexWireAPI     = "responses"
 	codexProxySuffix = "/v1"
@@ -113,7 +113,7 @@ func (c *codex) load() (*codexFile, error) {
 	}
 	var m codexManaged
 	if err := toml.Unmarshal([]byte(managed), &m); err != nil {
-		return nil, fmt.Errorf("parse aihead block in %s: %w", path, err)
+		return nil, fmt.Errorf("parse peek block in %s: %w", path, err)
 	}
 	for name, t := range m.MCPServers {
 		f.mcp[name] = t.entry(name)
@@ -125,7 +125,7 @@ func (c *codex) load() (*codexFile, error) {
 		}
 		if f.proxyConflict() {
 			// Keeping our block would duplicate model_provider (or the
-			// aihead table) and make the whole file invalid.
+			// peek table) and make the whole file invalid.
 			f.proxy, f.dirty = nil, true
 		}
 	}
@@ -133,7 +133,7 @@ func (c *codex) load() (*codexFile, error) {
 }
 
 // proxyConflict reports a user-owned top-level model_provider or
-// [model_providers.aihead].
+// [model_providers.peek].
 func (f *codexFile) proxyConflict() bool {
 	_, topLevel := f.foreign["model_provider"]
 	providers, _ := f.foreign["model_providers"].(map[string]any)
@@ -157,13 +157,13 @@ func splitManaged(s string) (user, managed string, err error) {
 		switch strings.TrimSpace(line) {
 		case codexBegin:
 			if in {
-				return "", "", errors.New("nested aihead block")
+				return "", "", errors.New("nested peek block")
 			}
 			in = true
 			continue
 		case codexEnd:
 			if !in {
-				return "", "", errors.New("aihead block end marker without begin")
+				return "", "", errors.New("peek block end marker without begin")
 			}
 			in = false
 			continue
@@ -175,7 +175,7 @@ func splitManaged(s string) (user, managed string, err error) {
 		}
 	}
 	if in {
-		return "", "", errors.New("unterminated aihead block")
+		return "", "", errors.New("unterminated peek block")
 	}
 	return u.String(), m.String(), nil
 }

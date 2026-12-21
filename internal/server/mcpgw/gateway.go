@@ -16,12 +16,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/assign"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/assign"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // Gateway knobs; package vars so tests can shorten them.
@@ -41,7 +41,7 @@ var (
 )
 
 // ClientTokenPrefix prefixes manual client tokens (stored hashed in clients).
-const ClientTokenPrefix = "aih_cli_"
+const ClientTokenPrefix = "peek_cli_"
 
 // toolSep joins server and tool names in gateway tool names.
 const toolSep = "__"
@@ -175,7 +175,7 @@ func (g *Gateway) authenticate(r *http.Request) (owner, error) {
 			return owner{}, ErrBadToken
 		}
 		return owner{kind: OwnerClient, id: id}, err
-	case strings.HasPrefix(tok, "aih_mcp_"):
+	case strings.HasPrefix(tok, "peek_mcp_"):
 		kind, id, h, err := LookupToken(ctx, g.d, tok)
 		if err != nil {
 			return owner{}, err
@@ -232,7 +232,7 @@ func (g *Gateway) getServer(r *http.Request) *mcp.Server {
 
 func (g *Gateway) newView(o owner) *view {
 	v := &view{owner: o, tools: map[string]route{}, refs: map[string]bool{}, ready: make(chan struct{})}
-	v.srv = mcp.NewServer(&mcp.Implementation{Name: "aihead", Version: version.Version}, &mcp.ServerOptions{
+	v.srv = mcp.NewServer(&mcp.Implementation{Name: "peek", Version: version.Version}, &mcp.ServerOptions{
 		// Advertise tools (with list_changed) even while the view is empty.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
@@ -537,7 +537,7 @@ func (g *Gateway) forward(v *view, rt route) mcp.ToolHandler {
 				"durationMs": time.Since(start).Milliseconds(), "ok": success})
 		if err != nil {
 			return &mcp.CallToolResult{IsError: true,
-				Content: []mcp.Content{&mcp.TextContent{Text: "aihead gateway: " + err.Error()}}}, nil
+				Content: []mcp.Content{&mcp.TextContent{Text: "peek gateway: " + err.Error()}}}, nil
 		}
 		return res, nil
 	}

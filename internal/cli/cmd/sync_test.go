@@ -17,8 +17,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // agentHub serves the device flow plus one skill assigned to Codex.
@@ -41,7 +41,7 @@ func agentHub(t *testing.T) (srv *httptest.Server, reports *int) {
 		json.NewEncoder(w).Encode(protocol.DeviceCodeResponse{DeviceCode: "dc", UserCode: "AAAA-BBBB", Interval: 1, ExpiresIn: 30})
 	})
 	mux.HandleFunc("POST /api/device/token", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(protocol.DeviceTokenResponse{Status: "approved", Token: "aih_dev_t", DeviceID: "d1", DeviceName: "box"})
+		json.NewEncoder(w).Encode(protocol.DeviceTokenResponse{Status: "approved", Token: "peek_dev_t", DeviceID: "d1", DeviceName: "box"})
 	})
 	mux.HandleFunc("GET /api/agent/state", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(protocol.DesiredState{Revision: "r1", Harnesses: map[protocol.Harness]protocol.HarnessState{
@@ -132,7 +132,7 @@ func TestSyncCommandFlow(t *testing.T) {
 		t.Errorf("sync out=%q", out)
 	}
 
-	// Logout removes what aihead installed.
+	// Logout removes what peek installed.
 	out, err = run(t, d, "logout")
 	must(err)
 	if !strings.Contains(out, "Removed managed items: 1 removed.") {

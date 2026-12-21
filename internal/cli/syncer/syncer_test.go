@@ -22,11 +22,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/cli/manifest"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/cli/manifest"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 // fakeHub serves the agent API from memory.
@@ -76,7 +76,7 @@ func newHub(t *testing.T) *fakeHub {
 }
 
 func (h *fakeHub) client() *hubclient.Client {
-	return hubclient.New(config.Config{Server: h.srv.URL, Token: "aih_dev_test"})
+	return hubclient.New(config.Config{Server: h.srv.URL, Token: "peek_dev_test"})
 }
 
 // skill registers a skill archive and returns its ref.
@@ -408,7 +408,7 @@ func TestConflictWithUnmanagedSkill(t *testing.T) {
 	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.ClaudeCode: {Skills: []protocol.SkillRef{ref}}})
 	rep := te.sync(t, h)
 	r := result(t, rep, protocol.ClaudeCode, "skill", "pdf")
-	if r.Action != "conflict" || r.Message != "exists and is not managed by aihead" {
+	if r.Action != "conflict" || r.Message != "exists and is not managed by peek" {
 		t.Errorf("%+v", r)
 	}
 	if !rep.OK || !h.lastReport().OK {
@@ -505,9 +505,9 @@ func sameTree(t *testing.T, before, after map[string]string) {
 }
 
 var (
-	gateway = protocol.MCPEntry{Name: "aihead", Type: "http", URL: "https://hub.example/mcp",
-		Headers: map[string]string{"Authorization": "Bearer aih_mcp_x"}}
-	proxy = &protocol.AIProxyConfig{BaseURL: "https://hub.example", APIKey: "aih_key_x"}
+	gateway = protocol.MCPEntry{Name: "peek", Type: "http", URL: "https://hub.example/mcp",
+		Headers: map[string]string{"Authorization": "Bearer peek_mcp_x"}}
+	proxy = &protocol.AIProxyConfig{BaseURL: "https://hub.example", APIKey: "peek_key_x"}
 )
 
 func TestDryRunWritesNothing(t *testing.T) {
@@ -527,7 +527,7 @@ func TestDryRunWritesNothing(t *testing.T) {
 	must(t, err)
 
 	for _, hn := range []protocol.Harness{protocol.ClaudeCode, protocol.Codex} {
-		for _, kn := range [][2]string{{"skill", "pdf"}, {"mcp", "aihead"}, {"aiproxy", "aiproxy"}} {
+		for _, kn := range [][2]string{{"skill", "pdf"}, {"mcp", "peek"}, {"aiproxy", "aiproxy"}} {
 			if r := result(t, rep, hn, kn[0], kn[1]); r.Action != "installed" {
 				t.Errorf("%s %s: %+v", hn, kn, r)
 			}
@@ -565,23 +565,23 @@ func TestBackupOnce(t *testing.T) {
 		protocol.Codex:      {MCP: []protocol.MCPEntry{gateway}},
 	})
 	rep := te.sync(t, h)
-	if r := result(t, rep, protocol.Codex, "mcp", "aihead"); r.Action != "installed" {
+	if r := result(t, rep, protocol.Codex, "mcp", "peek"); r.Action != "installed" {
 		t.Errorf("%+v", r)
 	}
-	if r := result(t, rep, protocol.ClaudeCode, "mcp", "aihead"); r.Action != "installed" {
+	if r := result(t, rep, protocol.ClaudeCode, "mcp", "peek"); r.Action != "installed" {
 		t.Errorf("%+v", r)
 	}
-	if got := readFile(t, codexCfg+".aihead.bak"); got != "model = \"o3\"\n" {
+	if got := readFile(t, codexCfg+".peek.bak"); got != "model = \"o3\"\n" {
 		t.Errorf("codex backup = %q", got)
 	}
-	if got := readFile(t, claudeState+".aihead.bak"); got != `{"numStartups": 3}` {
+	if got := readFile(t, claudeState+".peek.bak"); got != `{"numStartups": 3}` {
 		t.Errorf("claude.json backup = %q", got)
 	}
 	// Files that did not exist are not backed up.
-	if exists(claudeSettings + ".aihead.bak") {
+	if exists(claudeSettings + ".peek.bak") {
 		t.Error("backup of missing file")
 	}
-	if !strings.Contains(readFile(t, codexCfg), "aihead managed") {
+	if !strings.Contains(readFile(t, codexCfg), "peek managed") {
 		t.Error("codex config not written")
 	}
 	m := loadManifest(t, te)
@@ -594,13 +594,13 @@ func TestBackupOnce(t *testing.T) {
 	g2.URL = "https://hub2.example/mcp"
 	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.Codex: {MCP: []protocol.MCPEntry{g2}}})
 	rep = te.sync(t, h)
-	if r := result(t, rep, protocol.Codex, "mcp", "aihead"); r.Action != "updated" {
+	if r := result(t, rep, protocol.Codex, "mcp", "peek"); r.Action != "updated" {
 		t.Errorf("%+v", r)
 	}
 	if !strings.Contains(readFile(t, codexCfg), "hub2.example") {
 		t.Error("codex not updated")
 	}
-	if got := readFile(t, codexCfg+".aihead.bak"); got != "model = \"o3\"\n" {
+	if got := readFile(t, codexCfg+".peek.bak"); got != "model = \"o3\"\n" {
 		t.Errorf("backup overwritten: %q", got)
 	}
 }
@@ -654,14 +654,14 @@ func TestSkillUpdateReplacesFiles(t *testing.T) {
 func TestMCPAndAIProxyOwnership(t *testing.T) {
 	te, h := newEnv(t), newHub(t)
 	ocCfg := filepath.Join(te.home, ".config", "opencode", "opencode.json")
-	must(t, os.WriteFile(ocCfg, []byte(`{"mcp":{"servers":{"aihead":{"type":"remote","url":"https://mine"}}}}`), 0o644))
+	must(t, os.WriteFile(ocCfg, []byte(`{"mcp":{"servers":{"peek":{"type":"remote","url":"https://mine"}}}}`), 0o644))
 	files := protocol.MCPEntry{Name: "files", Type: "stdio", Command: "npx", Args: []string{"files"}}
 
 	h.setState(map[protocol.Harness]protocol.HarnessState{
 		protocol.OpenCode: {MCP: []protocol.MCPEntry{gateway, files}, AIProxy: proxy},
 	})
 	rep := te.sync(t, h)
-	if r := result(t, rep, protocol.OpenCode, "mcp", "aihead"); r.Action != "conflict" || r.Message != "exists and is not managed by aihead" {
+	if r := result(t, rep, protocol.OpenCode, "mcp", "peek"); r.Action != "conflict" || r.Message != "exists and is not managed by peek" {
 		t.Errorf("%+v", r)
 	}
 	if r := result(t, rep, protocol.OpenCode, "mcp", "files"); r.Action != "installed" {
@@ -680,7 +680,7 @@ func TestMCPAndAIProxyOwnership(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 	p2 := *proxy
-	p2.APIKey = "aih_key_rotated"
+	p2.APIKey = "peek_key_rotated"
 	h.setState(map[protocol.Harness]protocol.HarnessState{
 		protocol.OpenCode: {MCP: []protocol.MCPEntry{gateway, files}, AIProxy: &p2},
 	})
@@ -699,7 +699,7 @@ func TestMCPAndAIProxyOwnership(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 	cfg := readFile(t, ocCfg)
-	if !strings.Contains(cfg, "https://mine") || strings.Contains(cfg, "npx") || strings.Contains(cfg, "aih_key_") {
+	if !strings.Contains(cfg, "https://mine") || strings.Contains(cfg, "npx") || strings.Contains(cfg, "peek_key_") {
 		t.Errorf("opencode config after removal:\n%s", cfg)
 	}
 	if m := loadManifest(t, te); !m.Empty() {
@@ -774,7 +774,7 @@ func TestUninstallRemovesEverythingManaged(t *testing.T) {
 	res, err := Uninstall(context.Background(), te.adapters, te.opts())
 	must(t, err)
 	for _, hn := range []protocol.Harness{protocol.ClaudeCode, protocol.Codex} {
-		for _, kn := range [][2]string{{"skill", "pdf"}, {"mcp", "aihead"}, {"aiproxy", "aiproxy"}} {
+		for _, kn := range [][2]string{{"skill", "pdf"}, {"mcp", "peek"}, {"aiproxy", "aiproxy"}} {
 			if r := result(t, protocol.SyncReport{Results: res}, hn, kn[0], kn[1]); r.Action != "removed" {
 				t.Errorf("%s %s: %+v", hn, kn, r)
 			}
@@ -783,13 +783,13 @@ func TestUninstallRemovesEverythingManaged(t *testing.T) {
 			t.Errorf("%s skill left", hn)
 		}
 	}
-	if len(te.runner.calls) != 1 || te.runner.calls[0] != "claude mcp remove --scope user aihead" {
+	if len(te.runner.calls) != 1 || te.runner.calls[0] != "claude mcp remove --scope user peek" {
 		t.Errorf("claude calls: %v", te.runner.calls)
 	}
-	if strings.Contains(readFile(t, filepath.Join(te.home, ".codex", "config.toml")), "aihead") {
+	if strings.Contains(readFile(t, filepath.Join(te.home, ".codex", "config.toml")), "peek") {
 		t.Error("codex entries left")
 	}
-	if strings.Contains(readFile(t, filepath.Join(te.home, ".claude", "settings.json")), "aih_key_") {
+	if strings.Contains(readFile(t, filepath.Join(te.home, ".claude", "settings.json")), "peek_key_") {
 		t.Error("claude proxy left")
 	}
 	if exists(manifest.Path(te.data)) || exists(filepath.Join(te.data, "skills")) {
@@ -835,7 +835,7 @@ func TestBackupRecordsMissingFile(t *testing.T) {
 	ocCfg := filepath.Join(te.home, ".config", "opencode", "opencode.json")
 	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.OpenCode: {MCP: []protocol.MCPEntry{gateway}}})
 	te.sync(t, h)
-	if !exists(ocCfg) || exists(ocCfg+".aihead.bak") {
+	if !exists(ocCfg) || exists(ocCfg+".peek.bak") {
 		t.Fatal("config should be created without a backup")
 	}
 	if m := loadManifest(t, te); !slices.Contains(m.BackedUp, ocCfg) {
@@ -847,8 +847,8 @@ func TestBackupRecordsMissingFile(t *testing.T) {
 	if r := result(t, rep, protocol.OpenCode, "aiproxy", "aiproxy"); r.Action != "installed" {
 		t.Errorf("%+v", r)
 	}
-	if exists(ocCfg + ".aihead.bak") {
-		t.Error("backed up aihead-written content")
+	if exists(ocCfg + ".peek.bak") {
+		t.Error("backed up peek-written content")
 	}
 }
 
@@ -915,11 +915,11 @@ func TestUndetectedHarnessWithoutCLI(t *testing.T) {
 	o.DryRun = true
 	dry, err := Run(context.Background(), h.client(), te.adapters, o)
 	must(t, err)
-	if r := result(t, dry, protocol.ClaudeCode, "mcp", "aihead"); r.Action != "skipped" || r.Message != "harness not installed; entry left in config" {
+	if r := result(t, dry, protocol.ClaudeCode, "mcp", "peek"); r.Action != "skipped" || r.Message != "harness not installed; entry left in config" {
 		t.Errorf("dry-run: %+v", r)
 	}
 	rep := te.sync(t, h)
-	r := result(t, rep, protocol.ClaudeCode, "mcp", "aihead")
+	r := result(t, rep, protocol.ClaudeCode, "mcp", "peek")
 	if r.Action != "skipped" || r.Message != "harness not installed; entry left in config" {
 		t.Errorf("%+v", r)
 	}
@@ -950,14 +950,14 @@ func TestDryRunReadoptsCodexEntry(t *testing.T) {
 	o.DryRun = true
 	rep, err := Run(context.Background(), h.client(), te.adapters, o)
 	must(t, err)
-	if r := result(t, rep, protocol.Codex, "mcp", "aihead"); r.Action != "unchanged" {
+	if r := result(t, rep, protocol.Codex, "mcp", "peek"); r.Action != "unchanged" {
 		t.Errorf("dry-run: %+v", r)
 	}
 	rep = te.sync(t, h)
-	if r := result(t, rep, protocol.Codex, "mcp", "aihead"); r.Action != "unchanged" {
+	if r := result(t, rep, protocol.Codex, "mcp", "peek"); r.Action != "unchanged" {
 		t.Errorf("real run: %+v", r)
 	}
-	if got := loadManifest(t, te).MCP[protocol.Codex]; !slices.Equal(got, []string{"aihead"}) {
+	if got := loadManifest(t, te).MCP[protocol.Codex]; !slices.Equal(got, []string{"peek"}) {
 		t.Errorf("not re-adopted: %v", got)
 	}
 }
@@ -966,7 +966,7 @@ func TestFailedWriteNeverAdoptsForeignEntry(t *testing.T) {
 	te, h := newEnv(t), newHub(t)
 	ocDir := filepath.Join(te.home, ".config", "opencode")
 	ocCfg := filepath.Join(ocDir, "opencode.json")
-	user := `{"mcp":{"servers":{"aihead":{"type":"remote","url":"https://mine"}}}}`
+	user := `{"mcp":{"servers":{"peek":{"type":"remote","url":"https://mine"}}}}`
 	must(t, os.WriteFile(ocCfg, []byte(user), 0o644))
 	other := protocol.MCPEntry{Name: "other", Type: "stdio", Command: "npx"}
 	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.OpenCode: {MCP: []protocol.MCPEntry{gateway, other}}})
@@ -975,20 +975,20 @@ func TestFailedWriteNeverAdoptsForeignEntry(t *testing.T) {
 	must(t, os.Chmod(ocDir, 0o555))
 	t.Cleanup(func() { os.Chmod(ocDir, 0o755) })
 	rep := te.sync(t, h)
-	if r := result(t, rep, protocol.OpenCode, "mcp", "aihead"); r.Action != "conflict" {
-		t.Errorf("run 1 aihead: %+v", r)
+	if r := result(t, rep, protocol.OpenCode, "mcp", "peek"); r.Action != "conflict" {
+		t.Errorf("run 1 peek: %+v", r)
 	}
 	if r := result(t, rep, protocol.OpenCode, "mcp", "other"); r.Action != "error" {
 		t.Errorf("run 1 other: %+v", r)
 	}
-	if got := loadManifest(t, te).MCP[protocol.OpenCode]; slices.Contains(got, "aihead") {
+	if got := loadManifest(t, te).MCP[protocol.OpenCode]; slices.Contains(got, "peek") {
 		t.Fatalf("foreign entry adopted: %v", got)
 	}
 
 	must(t, os.Chmod(ocDir, 0o755))
 	rep = te.sync(t, h)
-	if r := result(t, rep, protocol.OpenCode, "mcp", "aihead"); r.Action != "conflict" {
-		t.Errorf("run 2 aihead: %+v", r)
+	if r := result(t, rep, protocol.OpenCode, "mcp", "peek"); r.Action != "conflict" {
+		t.Errorf("run 2 peek: %+v", r)
 	}
 	if !strings.Contains(readFile(t, ocCfg), "https://mine") {
 		t.Error("user's entry overwritten")
@@ -1019,7 +1019,7 @@ func TestDryRunReportsRotatedAIProxyKeyAsUpdate(t *testing.T) {
 	}
 
 	rotated := *proxy
-	rotated.APIKey = "aih_key_rotated"
+	rotated.APIKey = "peek_key_rotated"
 	h.setState(state(&rotated))
 	before := snapshot(t, te.home)
 	rep, err = Run(context.Background(), h.client(), te.adapters, o)

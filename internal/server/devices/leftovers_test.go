@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 func TestDeviceCodeRateLimited(t *testing.T) {

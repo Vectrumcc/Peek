@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/skillpack"
+	"github.com/johannSo/Peek/internal/skillpack"
 )
 
 // CloneTimeout bounds one git clone.
@@ -125,12 +125,12 @@ func gitAuthEnv(rawURL string, auth *GitAuth) []string {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil
 	}
-	helper := `!f() { test "$1" = get || exit 0; printf 'username=%s\npassword=%s\n' "$AIHEAD_GIT_USERNAME" "$AIHEAD_GIT_PASSWORD"; }; f`
+	helper := `!f() { test "$1" = get || exit 0; printf 'username=%s\npassword=%s\n' "$PEEK_GIT_USERNAME" "$PEEK_GIT_PASSWORD"; }; f`
 	return []string{
 		"GIT_CONFIG_COUNT=2",
 		"GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=", // drop any configured helpers
 		"GIT_CONFIG_KEY_1=credential." + u.Scheme + "://" + u.Host + ".helper", "GIT_CONFIG_VALUE_1=" + helper,
-		"AIHEAD_GIT_USERNAME=" + auth.Username, "AIHEAD_GIT_PASSWORD=" + auth.Password,
+		"PEEK_GIT_USERNAME=" + auth.Username, "PEEK_GIT_PASSWORD=" + auth.Password,
 	}
 }
 
@@ -144,7 +144,7 @@ func cloneRepo(ctx context.Context, rawURL, ref string, auth *GitAuth) (dir stri
 	if err := auth.validate(); err != nil { // stored credentials too, not only fresh input
 		return "", nil, err
 	}
-	tmp, err := os.MkdirTemp("", "aihead-git-*")
+	tmp, err := os.MkdirTemp("", "peek-git-*")
 	if err != nil {
 		return "", nil, err
 	}

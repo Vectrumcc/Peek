@@ -1,4 +1,4 @@
-// Package selfupdate replaces the running aihead binary with the build the
+// Package selfupdate replaces the running peek binary with the build the
 // hub serves.
 package selfupdate
 
@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // ExePath locates the binary to replace: the running executable with

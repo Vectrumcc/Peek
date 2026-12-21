@@ -19,7 +19,7 @@ type Config struct {
 }
 
 // ErrNotLoggedIn is returned by Load when no config file exists.
-var ErrNotLoggedIn = errors.New("not logged in (run `aihead login`)")
+var ErrNotLoggedIn = errors.New("not logged in (run `peek login`)")
 
 func home() string {
 	if h, err := os.UserHomeDir(); err == nil {
@@ -28,23 +28,23 @@ func home() string {
 	return "."
 }
 
-// Dir is $XDG_CONFIG_HOME/aihead, else ~/.config/aihead.
+// Dir is $XDG_CONFIG_HOME/peek, else ~/.config/peek.
 func Dir() string {
 	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
-		return filepath.Join(x, "aihead")
+		return filepath.Join(x, "peek")
 	}
-	return filepath.Join(home(), ".config", "aihead")
+	return filepath.Join(home(), ".config", "peek")
 }
 
 // Path is the config file location.
 func Path() string { return filepath.Join(Dir(), "config.json") }
 
-// DataDir is $XDG_DATA_HOME/aihead, else ~/.local/share/aihead.
+// DataDir is $XDG_DATA_HOME/peek, else ~/.local/share/peek.
 func DataDir() string {
 	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
-		return filepath.Join(x, "aihead")
+		return filepath.Join(x, "peek")
 	}
-	return filepath.Join(home(), ".local", "share", "aihead")
+	return filepath.Join(home(), ".local", "share", "peek")
 }
 
 // Load reads the config. It returns ErrNotLoggedIn if the file is missing.

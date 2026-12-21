@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/crypto"
 )
 
 const deviceCols = `id, name, hostname, os, arch, cli_version, harnesses, profile_id, last_seen_at, last_sync_at, last_sync_ok, last_report`

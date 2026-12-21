@@ -1,4 +1,4 @@
-# ai-head web design notes
+# peek web design notes
 
 Direction: a calm, dense, keyboard-friendly ops console (Linear / Vercel dashboard). Neutral cool-grey base, ONE accent
 (ink-violet), monospace for anything copy-pasteable. Light and dark are both first-class; default follows the system.

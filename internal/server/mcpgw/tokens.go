@@ -7,10 +7,10 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // Token owner kinds.
@@ -22,7 +22,7 @@ const (
 // ErrBadToken is returned by LookupToken for an unknown token.
 var ErrBadToken = errors.New("invalid gateway token")
 
-// TokenFor returns the gateway token (aih_mcp_...) of an owner, creating it on
+// TokenFor returns the gateway token (peek_mcp_...) of an owner, creating it on
 // first use. Clients use harness "".
 func TokenFor(ctx context.Context, d *deps.Deps, ownerKind, ownerID string, harness protocol.Harness) (string, error) {
 	get := func() (string, error) {
@@ -43,7 +43,7 @@ func TokenFor(ctx context.Context, d *deps.Deps, ownerKind, ownerID string, harn
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	tok = crypto.NewToken("aih_mcp_")
+	tok = crypto.NewToken("peek_mcp_")
 	enc, err := d.Box.Seal([]byte(tok))
 	if err != nil {
 		return "", err

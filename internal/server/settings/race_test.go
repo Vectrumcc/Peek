@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // A Set that lands between Get's DB read and its cache fill must not leave the

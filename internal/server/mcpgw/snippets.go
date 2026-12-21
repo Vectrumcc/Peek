@@ -10,8 +10,8 @@ import (
 const TokenPlaceholder = "<TOKEN>"
 
 // SnippetEntryName is the harness entry name used in a client's snippets:
-// "aihead-<slug>", so a manual client never collides with the CLI-managed
-// "aihead" entry.
+// "peek-<slug>", so a manual client never collides with the CLI-managed
+// "peek" entry.
 func SnippetEntryName(clientName string) string {
 	slug := Slugify(clientName)
 	if slug == "" {

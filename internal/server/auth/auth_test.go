@@ -11,7 +11,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/johannSo/ai-head/internal/server"
+	"github.com/johannSo/Peek/internal/server"
 )
 
 // setupCodes maps a test server URL to its first-run setup code.
@@ -59,13 +59,13 @@ func do(t *testing.T, method, url, body string, hdr map[string]string, cookies .
 	return resp, string(b)
 }
 
-var xrw = map[string]string{"X-Requested-With": "aihead"}
+var xrw = map[string]string{"X-Requested-With": "peek"}
 
 const creds = `{"username":"owner","password":"supersecret"}`
 
 func sessionCookie(resp *http.Response) *http.Cookie {
 	for _, c := range resp.Cookies() {
-		if c.Name == "aihead_session" {
+		if c.Name == "peek_session" {
 			return c
 		}
 	}

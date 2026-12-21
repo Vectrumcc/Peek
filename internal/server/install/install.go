@@ -12,8 +12,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/httpx"
 )
 
 //go:embed install.sh.tmpl
@@ -54,7 +54,7 @@ func Mount(r chi.Router, d *deps.Deps) {
 	}
 	r.Get("/dl/{name}", func(w http.ResponseWriter, req *http.Request) {
 		name := chi.URLParam(req, "name")
-		if name != "aihead-linux-amd64" && name != "aihead-linux-arm64" {
+		if name != "peek-linux-amd64" && name != "peek-linux-arm64" {
 			http.NotFound(w, req)
 			return
 		}

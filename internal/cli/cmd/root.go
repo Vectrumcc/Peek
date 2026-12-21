@@ -1,4 +1,4 @@
-// Package cmd wires the aihead cobra commands.
+// Package cmd wires the peek cobra commands.
 package cmd
 
 import (
@@ -12,17 +12,17 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/cli/hubclient"
-	"github.com/johannSo/ai-head/internal/cli/login"
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/cli/hubclient"
+	"github.com/johannSo/Peek/internal/cli/login"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // Deps are the replaceable collaborators of the commands. Nil hooks get
 // the default behaviour: PostLogin runs a first sync, PreLogout removes
-// everything aihead installed, Adapters uses the real machine.
+// everything peek installed, Adapters uses the real machine.
 type Deps struct {
 	Detect    func() []protocol.Harness
 	PostLogin func(ctx context.Context, o login.PostLoginOptions) error
@@ -30,7 +30,7 @@ type Deps struct {
 	Adapters  func() ([]harness.Adapter, error)
 	// Daemon manages the systemd user unit; nil uses the real systemd.
 	Daemon DaemonCtl
-	// Exe returns the path of the aihead binary to run as the daemon; nil
+	// Exe returns the path of the peek binary to run as the daemon; nil
 	// uses the running executable.
 	Exe func() (string, error)
 }
@@ -48,8 +48,8 @@ func NewRoot(d Deps) *cobra.Command {
 	var loginAlias bool
 	var lo login.Options
 	root := &cobra.Command{
-		Use:           "aihead",
-		Short:         "Sync skills, MCP servers and AI proxy settings from your ai-head hub",
+		Use:           "peek",
+		Short:         "Sync skills, MCP servers and AI proxy settings from your Peek hub",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
@@ -60,7 +60,7 @@ func NewRoot(d Deps) *cobra.Command {
 			return c.Help()
 		},
 	}
-	root.PersistentFlags().BoolVar(&loginAlias, "login", false, "alias for `aihead login`")
+	root.PersistentFlags().BoolVar(&loginAlias, "login", false, "alias for `peek login`")
 	addLoginFlags(root, &lo)
 	root.AddCommand(newLoginCmd(d), newLogoutCmd(d), newStatusCmd(d), newSyncCmd(d), newDaemonCmd(d), newUpdateCmd(d), newImportCmd(d), newVersionCmd())
 	return root
@@ -69,7 +69,7 @@ func NewRoot(d Deps) *cobra.Command {
 func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
-		Short: "Print the aihead version",
+		Short: "Print the peek version",
 		Args:  cobra.NoArgs,
 		Run:   func(c *cobra.Command, _ []string) { fmt.Fprintln(c.OutOrStdout(), version.Version) },
 	}
@@ -93,10 +93,10 @@ func exitCode(w io.Writer, err error) int {
 	case err == nil:
 		return 0
 	case errors.Is(err, hubclient.ErrUnauthorized):
-		fmt.Fprintln(w, "aihead: device was revoked on the hub; run `aihead login` again")
+		fmt.Fprintln(w, "peek: device was revoked on the hub; run `peek login` again")
 		return ExitRevoked
 	default:
-		fmt.Fprintln(w, "aihead:", err)
+		fmt.Fprintln(w, "peek:", err)
 		return 1
 	}
 }

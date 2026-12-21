@@ -82,15 +82,15 @@ func TestEnvKeyWins(t *testing.T) {
 }
 
 func TestTokenPrefixAndHash(t *testing.T) {
-	tok := NewToken("aih_dev_")
-	if !strings.HasPrefix(tok, "aih_dev_") {
+	tok := NewToken("peek_dev_")
+	if !strings.HasPrefix(tok, "peek_dev_") {
 		t.Fatal(tok)
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(tok, "aih_dev_"))
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(tok, "peek_dev_"))
 	if err != nil || len(raw) != 32 {
 		t.Fatalf("token body: %v len %d", err, len(raw))
 	}
-	if tok == NewToken("aih_dev_") {
+	if tok == NewToken("peek_dev_") {
 		t.Fatal("tokens must be random")
 	}
 	h := HashToken(tok)

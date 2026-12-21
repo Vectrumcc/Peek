@@ -8,7 +8,7 @@ export class ApiError extends Error {
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {}
-  if (method !== 'GET') headers['X-Requested-With'] = 'aihead'
+  if (method !== 'GET') headers['X-Requested-With'] = 'peek'
   const isForm = body instanceof FormData
   if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
   const res = await fetch(path, {

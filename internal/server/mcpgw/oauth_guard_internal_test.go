@@ -74,13 +74,13 @@ func TestOAuthClientsRefusePrivateDial(t *testing.T) {
 
 func TestLoopbackCallback(t *testing.T) {
 	for in, want := range map[string]string{
-		"http://192.168.2.114:8090":   "http://127.0.0.1:8090",
-		"http://hub.lan":              "http://127.0.0.1:80",
-		"http://hub.lan:8080/aihead/": "http://127.0.0.1:8080/aihead",
-		"https://hub.example.com":     "https://hub.example.com",
-		"http://localhost:8090":       "http://localhost:8090",
-		"http://127.0.0.1:8090":       "http://127.0.0.1:8090",
-		"http://[::1]:8090":           "http://[::1]:8090",
+		"http://192.168.2.114:8090": "http://127.0.0.1:8090",
+		"http://hub.lan":            "http://127.0.0.1:80",
+		"http://hub.lan:8080/peek/": "http://127.0.0.1:8080/peek",
+		"https://hub.example.com":   "https://hub.example.com",
+		"http://localhost:8090":     "http://localhost:8090",
+		"http://127.0.0.1:8090":     "http://127.0.0.1:8090",
+		"http://[::1]:8090":         "http://[::1]:8090",
 	} {
 		if got := loopbackCallback(in); got != want {
 			t.Errorf("loopbackCallback(%q) = %q, want %q", in, got, want)

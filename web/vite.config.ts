@@ -9,7 +9,7 @@ import { defineConfig, type Plugin } from 'vite'
 function keepGitkeep(): Plugin {
   let outDir = 'dist'
   return {
-    name: 'aihead-keep-gitkeep',
+    name: 'peek-keep-gitkeep',
     apply: 'build',
     configResolved(c) {
       outDir = path.resolve(c.root, c.build.outDir)

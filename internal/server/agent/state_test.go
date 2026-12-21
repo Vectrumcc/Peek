@@ -13,12 +13,12 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/skills"
-	"github.com/johannSo/ai-head/internal/server/store"
-	"github.com/johannSo/ai-head/internal/skillpack"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/skills"
+	"github.com/johannSo/Peek/internal/server/store"
+	"github.com/johannSo/Peek/internal/skillpack"
 )
 
 type env struct {
@@ -38,7 +38,7 @@ func newEnv(t *testing.T) *env {
 	}
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { ts.Close(); s.DB.SQL.Close() })
-	e := &env{t: t, s: s, ts: ts, devID: "dev1", tok: "aih_dev_testtoken"}
+	e := &env{t: t, s: s, ts: ts, devID: "dev1", tok: "peek_dev_testtoken"}
 	e.exec(`INSERT INTO devices(id,name,token_hash,harnesses,created_at) VALUES(?,?,?,?,1)`,
 		e.devID, "laptop", crypto.HashToken(e.tok), `["claude-code","codex"]`)
 	return e
@@ -152,18 +152,18 @@ func TestStateRemoteMCPsCollapseToGatewayEntry(t *testing.T) {
 	}
 	e.assignItem("claude-code", "aiproxy", "", "")
 	cc := e.state().Harnesses[protocol.ClaudeCode]
-	if len(cc.MCP) != 2 || cc.MCP[0].Name != "aihead" || cc.MCP[1].Name != "fs" {
+	if len(cc.MCP) != 2 || cc.MCP[0].Name != "fs" || cc.MCP[1].Name != "peek" {
 		t.Fatalf("mcp = %+v", cc.MCP)
 	}
-	g := cc.MCP[0]
-	if g.Type != "http" || g.URL != "http://hub.test/mcp" || !strings.HasPrefix(g.Headers["Authorization"], "Bearer aih_mcp_") {
+	g := cc.MCP[1]
+	if g.Type != "http" || g.URL != "http://hub.test/mcp" || !strings.HasPrefix(g.Headers["Authorization"], "Bearer peek_mcp_") {
 		t.Fatalf("gateway = %+v", g)
 	}
-	if cc.AIProxy == nil || cc.AIProxy.BaseURL != "http://hub.test" || !strings.HasPrefix(cc.AIProxy.APIKey, "aih_key_") {
+	if cc.AIProxy == nil || cc.AIProxy.BaseURL != "http://hub.test" || !strings.HasPrefix(cc.AIProxy.APIKey, "peek_key_") {
 		t.Fatalf("aiproxy = %+v", cc.AIProxy)
 	}
 	// stable across calls
-	if again := e.state().Harnesses[protocol.ClaudeCode]; again.MCP[0].Headers["Authorization"] != g.Headers["Authorization"] {
+	if again := e.state().Harnesses[protocol.ClaudeCode]; again.MCP[1].Headers["Authorization"] != g.Headers["Authorization"] {
 		t.Fatal("token changed")
 	}
 }
@@ -319,7 +319,7 @@ func TestImportSkipsExisting(t *testing.T) {
 			{Harness: "codex", Entry: protocol.MCPEntry{Name: "web", Type: "http", URL: "https://w/mcp", Headers: map[string]string{"A": "b"},
 				Env: map[string]string{"STRAY": "env"}}},
 			{Harness: "codex", Entry: protocol.MCPEntry{Name: "Bad Name", Type: "stdio", Command: "x"}},
-			{Harness: "codex", Entry: protocol.MCPEntry{Name: "aihead", Type: "http", URL: "https://hub/mcp"}},
+			{Harness: "codex", Entry: protocol.MCPEntry{Name: "peek", Type: "http", URL: "https://hub/mcp"}},
 		},
 	}
 	b, _ := json.Marshal(req)
@@ -334,7 +334,7 @@ func TestImportSkipsExisting(t *testing.T) {
 		t.Fatalf("created = %+v", res)
 	}
 	want := map[string]bool{"skill have: exists": true, "mcp taken: exists": true, "mcp Bad Name: invalid name": true,
-		"mcp aihead: reserved name": true}
+		"mcp peek: reserved name": true}
 	if len(res.Skipped) != 4 {
 		t.Fatalf("skipped = %v", res.Skipped)
 	}

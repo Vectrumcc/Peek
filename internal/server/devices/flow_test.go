@@ -9,8 +9,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/server"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/server"
 )
 
 type env struct {
@@ -34,7 +34,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, s: s, ts: ts}
 	resp, _ := e.do("POST", "/api/setup", `{"username":"owner","password":"supersecret","setupCode":"`+s.SetupCode()+`"}`, nil, false)
 	for _, c := range resp.Cookies() {
-		if c.Name == "aihead_session" {
+		if c.Name == "peek_session" {
 			e.cookie = c
 		}
 	}
@@ -53,7 +53,7 @@ func (e *env) do(method, path, body string, hdr map[string]string, session bool)
 	}
 	if session {
 		req.AddCookie(e.cookie)
-		req.Header.Set("X-Requested-With", "aihead")
+		req.Header.Set("X-Requested-With", "peek")
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -124,7 +124,7 @@ func TestDeviceFlowHappyPath(t *testing.T) {
 		t.Fatalf("approve = %d", r.StatusCode)
 	}
 	tr := e.poll(dc.DeviceCode)
-	if tr.Status != "approved" || !strings.HasPrefix(tr.Token, "aih_dev_") || tr.DeviceID == "" || tr.DeviceName != "box" {
+	if tr.Status != "approved" || !strings.HasPrefix(tr.Token, "peek_dev_") || tr.DeviceID == "" || tr.DeviceName != "box" {
 		t.Fatalf("token resp = %+v", tr)
 	}
 	// device token authenticates against the device group
@@ -200,7 +200,7 @@ func TestRevokedDevice401(t *testing.T) {
 	if r, _ := e.do("GET", "/api/agent/state", "", bearer, false); r.StatusCode != 200 {
 		t.Fatalf("authed ping = %d", r.StatusCode)
 	}
-	if r, _ := e.do("GET", "/api/agent/state", "", map[string]string{"Authorization": "Bearer aih_dev_bogus"}, false); r.StatusCode != 401 {
+	if r, _ := e.do("GET", "/api/agent/state", "", map[string]string{"Authorization": "Bearer peek_dev_bogus"}, false); r.StatusCode != 401 {
 		t.Fatalf("bogus = %d", r.StatusCode)
 	}
 	if r, _ := e.do("GET", "/api/agent/state", "", nil, false); r.StatusCode != 401 {
@@ -321,7 +321,7 @@ func TestRelinkReusesDevice(t *testing.T) {
 	if second.Status != "approved" || !second.Relinked || second.DeviceID != first.DeviceID || second.DeviceName != "laptop" {
 		t.Fatalf("relink resp = %+v", second)
 	}
-	if second.Token == first.Token || !strings.HasPrefix(second.Token, "aih_dev_") {
+	if second.Token == first.Token || !strings.HasPrefix(second.Token, "peek_dev_") {
 		t.Fatalf("token not rotated: %q", second.Token)
 	}
 	if n := e.count(`SELECT COUNT(*) FROM devices WHERE revoked=0`); n != 1 {

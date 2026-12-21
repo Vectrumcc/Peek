@@ -9,15 +9,15 @@ import (
 	"log"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // ErrBadKey is returned by LookupKey for an unknown key.
 var ErrBadKey = errors.New("invalid api key")
 
-// DeviceKey returns the device's proxy key (aih_key_...), creating the ai_keys
+// DeviceKey returns the device's proxy key (peek_key_...), creating the ai_keys
 // row named "device:<device name>" on first use.
 func DeviceKey(ctx context.Context, d *deps.Deps, deviceID string) (string, error) {
 	get := func() (string, error) {
@@ -41,7 +41,7 @@ func DeviceKey(ctx context.Context, d *deps.Deps, deviceID string) (string, erro
 	if err := d.DB.SQL.QueryRowContext(ctx, `SELECT name FROM devices WHERE id=?`, deviceID).Scan(&name); err != nil {
 		return "", err
 	}
-	key = crypto.NewToken("aih_key_")
+	key = crypto.NewToken("peek_key_")
 	enc, err := d.Box.Seal([]byte(key))
 	if err != nil {
 		return "", err

@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/shellwords"
+	"github.com/johannSo/Peek/internal/shellwords"
 )
 
 // AddSource is what a pasted `npx skills add ...` command (or a bare source:

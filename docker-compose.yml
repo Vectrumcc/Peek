@@ -1,19 +1,22 @@
+# Project name: containers are peek-peek-1 and peek-cliproxy-1, volumes peek_peek-data etc.
+name: peek
+
 services:
-  aihead:
+  peek:
     build:
       context: .
       args:
-        VERSION: ${AIHEAD_VERSION:-0.1.0}
-    # Set AIHEAD_IMAGE=ghcr.io/johannso/ai-head:<version> to run a released image instead of building.
-    image: ${AIHEAD_IMAGE:-ai-head:local}
+        VERSION: ${PEEK_VERSION:-0.2.0}
+    # Set PEEK_IMAGE=ghcr.io/johannso/peek:<version> to run a released image instead of building.
+    image: ${PEEK_IMAGE:-peek:local}
     restart: unless-stopped
     ports:
-      - "${AIHEAD_PORT:-8080}:8080"
+      - "${PEEK_PORT:-8080}:8080"
     volumes:
-      - aihead-data:/data
+      - peek-data:/data
       - cliproxy-data:/data/cliproxy
     environment:
-      AIHEAD_CLIPROXY_URL: ${AIHEAD_CLIPROXY_URL:-http://cliproxy:8317}
+      PEEK_CLIPROXY_URL: ${PEEK_CLIPROXY_URL:-http://cliproxy:8317}
     env_file:
       - path: .env
         required: false
@@ -29,7 +32,7 @@ services:
     volumes:
       - cliproxy-data:/cliproxy
     depends_on:
-      aihead:
+      peek:
         condition: service_healthy
 
   # Optional TLS front end: docker compose --profile tls up -d
@@ -38,20 +41,20 @@ services:
     profiles: [tls]
     restart: unless-stopped
     depends_on:
-      - aihead
+      - peek
     ports:
       - "80:80"
       - "443:443"
     environment:
-      AIHEAD_DOMAIN: ${AIHEAD_DOMAIN:-localhost}
-      AIHEAD_TLS: ${AIHEAD_TLS:-internal}
+      PEEK_DOMAIN: ${PEEK_DOMAIN:-localhost}
+      PEEK_TLS: ${PEEK_TLS:-internal}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
 
 volumes:
-  aihead-data:
+  peek-data:
   cliproxy-data:
   caddy-data:
   caddy-config:

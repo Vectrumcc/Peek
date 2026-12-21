@@ -15,8 +15,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/version"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/version"
 )
 
 // Timing knobs; package vars so tests can shorten them.
@@ -122,12 +122,12 @@ func headerClient(headers map[string]string) *http.Client {
 }
 
 // childEnv is the environment of a stdio MCP child: the hub's own
-// environment without its AIHEAD_* settings (secret key etc.), plus the
+// environment without its PEEK_* settings (secret key etc.), plus the
 // server's configured env.
 func childEnv(base []string, extra map[string]string) []string {
 	env := make([]string, 0, len(base)+len(extra))
 	for _, kv := range base {
-		if !strings.HasPrefix(kv, "AIHEAD_") {
+		if !strings.HasPrefix(kv, "PEEK_") {
 			env = append(env, kv)
 		}
 	}
@@ -160,7 +160,7 @@ func (u *upstream) connect(parent context.Context) (*mcp.ClientSession, *tailBuf
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(parent, ConnectTimeout)
 	defer cancel()
-	client := mcp.NewClient(&mcp.Implementation{Name: "aihead", Version: version.Version}, &mcp.ClientOptions{
+	client := mcp.NewClient(&mcp.Implementation{Name: "peek", Version: version.Version}, &mcp.ClientOptions{
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
 			u.m.bg(func(ctx context.Context) { u.refresh(ctx) })
 		},

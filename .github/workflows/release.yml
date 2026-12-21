@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag vX.Y.Z to publish the hub image to GitHub Packages
-# (ghcr.io/<owner>/ai-head) and the CLI binaries to GitHub Releases.
+# (ghcr.io/<owner>/peek) and the CLI binaries to GitHub Releases.
 on:
   push:
     tags: ["v*.*.*"]
@@ -25,7 +25,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/ai-head
+          images: ghcr.io/${{ github.repository_owner }}/peek
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -55,16 +55,16 @@ jobs:
           mkdir -p dist
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath \
-              -ldflags "-s -w -X github.com/johannSo/ai-head/internal/version.Version=$version" \
-              -o "dist/aihead-linux-$arch" ./cmd/aihead
+              -ldflags "-s -w -X github.com/johannSo/Peek/internal/version.Version=$version" \
+              -o "dist/peek-linux-$arch" ./cmd/peek
           done
-          (cd dist && sha256sum aihead-linux-* > SHA256SUMS)
+          (cd dist && sha256sum peek-linux-* > SHA256SUMS)
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ai-head"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/peek"
           cat > notes.md <<NOTES
           Hub image: \`$image:$version\` (linux/amd64, linux/arm64), see Packages.
 
@@ -75,8 +75,8 @@ jobs:
           \`\`\`
 
           The binaries below are the same CLI for installing by hand: download the one for your
-          architecture, \`chmod +x\` it, put it on \`PATH\` as \`aihead\` and run
-          \`aihead login --server http://<hub>:8080\`.
+          architecture, \`chmod +x\` it, put it on \`PATH\` as \`peek\` and run
+          \`peek login --server http://<hub>:8080\`.
           NOTES
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" \
             --notes-file notes.md --generate-notes

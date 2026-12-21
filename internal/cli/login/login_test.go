@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
-	"github.com/johannSo/ai-head/internal/protocol"
+	"github.com/johannSo/Peek/internal/cli/config"
+	"github.com/johannSo/Peek/internal/protocol"
 )
 
 func isolate(t *testing.T) {
@@ -63,7 +63,7 @@ func fakeHub(t *testing.T, pendingPolls int32, final protocol.DeviceTokenRespons
 func TestLoginPollsUntilApproved(t *testing.T) {
 	isolate(t)
 	srv, polls, codeBody := fakeHub(t, 2, protocol.DeviceTokenResponse{
-		Status: "approved", Token: "aih_dev_x", DeviceID: "d1", DeviceName: "laptop",
+		Status: "approved", Token: "peek_dev_x", DeviceID: "d1", DeviceName: "laptop",
 	})
 	var out bytes.Buffer
 	var opened string
@@ -85,7 +85,7 @@ func TestLoginPollsUntilApproved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Token != "aih_dev_x" || cfg.DeviceID != "d1" || cfg.DeviceName != "laptop" || cfg.Server != srv.URL {
+	if cfg.Token != "peek_dev_x" || cfg.DeviceID != "d1" || cfg.DeviceName != "laptop" || cfg.Server != srv.URL {
 		t.Fatalf("config = %+v", cfg)
 	}
 	s := out.String()
@@ -97,7 +97,7 @@ func TestLoginPollsUntilApproved(t *testing.T) {
 	if opened != "http://hub/device?code=ABCD-1234" {
 		t.Errorf("opened = %q", opened)
 	}
-	if !post.NoDaemon || post.Config.Token != "aih_dev_x" {
+	if !post.NoDaemon || post.Config.Token != "peek_dev_x" {
 		t.Errorf("post = %+v", post)
 	}
 	hs, _ := codeBody.Load().(map[string]any)["harnesses"].([]any)
@@ -120,7 +120,7 @@ func TestLoginDenied(t *testing.T) {
 
 func TestConfigSavedWith0600(t *testing.T) {
 	isolate(t)
-	if err := config.Save(config.Config{Server: "http://h", Token: "aih_dev_t"}); err != nil {
+	if err := config.Save(config.Config{Server: "http://h", Token: "peek_dev_t"}); err != nil {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(config.Path())
@@ -201,7 +201,7 @@ func TestLoginToleratesTransientPollErrors(t *testing.T) {
 
 func TestLoginSendsPreviousToken(t *testing.T) {
 	isolate(t)
-	srv, _, codeBody := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "aih_dev_new", DeviceID: "d1", DeviceName: "old-box", Relinked: true})
+	srv, _, codeBody := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "peek_dev_new", DeviceID: "d1", DeviceName: "old-box", Relinked: true})
 	run := func(server string) string {
 		var out bytes.Buffer
 		if err := Run(context.Background(), Options{Server: server}, Deps{Out: &out, PollEvery: 10 * time.Millisecond}); err != nil {
@@ -214,26 +214,26 @@ func TestLoginSendsPreviousToken(t *testing.T) {
 	if _, ok := codeBody.Load().(map[string]any)["previousToken"]; ok {
 		t.Fatalf("first login sent a previous token: %v", codeBody.Load())
 	}
-	if err := config.Save(config.Config{Server: srv.URL, Token: "aih_dev_old", DeviceID: "d1", DeviceName: "old-box"}); err != nil {
+	if err := config.Save(config.Config{Server: srv.URL, Token: "peek_dev_old", DeviceID: "d1", DeviceName: "old-box"}); err != nil {
 		t.Fatal(err)
 	}
 	s := run(srv.URL)
-	if got := codeBody.Load().(map[string]any)["previousToken"]; got != "aih_dev_old" {
+	if got := codeBody.Load().(map[string]any)["previousToken"]; got != "peek_dev_old" {
 		t.Fatalf("previousToken = %v", got)
 	}
 	if !strings.Contains(s, `Reconnected as existing device "old-box"`) || strings.Contains(s, "already logged in") {
 		t.Fatalf("re-login output:\n%s", s)
 	}
 	cfg, _ := config.Load()
-	if cfg.Token != "aih_dev_new" || cfg.DeviceID != "d1" {
+	if cfg.Token != "peek_dev_new" || cfg.DeviceID != "d1" {
 		t.Fatalf("config = %+v", cfg)
 	}
 }
 
 func TestLoginOtherServerDoesNotSendPreviousToken(t *testing.T) {
 	isolate(t)
-	srv, _, codeBody := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "aih_dev_new", DeviceID: "d9", DeviceName: "n"})
-	if err := config.Save(config.Config{Server: "http://other.example:8080", Token: "aih_dev_old", DeviceID: "d1", DeviceName: "old-box"}); err != nil {
+	srv, _, codeBody := fakeHub(t, 0, protocol.DeviceTokenResponse{Status: "approved", Token: "peek_dev_new", DeviceID: "d9", DeviceName: "n"})
+	if err := config.Save(config.Config{Server: "http://other.example:8080", Token: "peek_dev_old", DeviceID: "d1", DeviceName: "old-box"}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer

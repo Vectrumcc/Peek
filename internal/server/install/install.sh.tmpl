@@ -1,11 +1,11 @@
 #!/bin/sh
-# ai-head CLI installer. Usage:
+# Peek CLI installer. Usage:
 #   curl -fsSL {{.HubURL}}/install.sh | sh -s -- --login [login args]
 set -eu
 
 HUB_URL={{.HubURL | shquote}}
-INSTALL_DIR="${AIHEAD_INSTALL_DIR:-$HOME/.local/bin}"
-CA_FILE="${AIHEAD_CA_FILE:-}"
+INSTALL_DIR="${PEEK_INSTALL_DIR:-$HOME/.local/bin}"
+CA_FILE="${PEEK_CA_FILE:-}"
 LOGIN=0
 
 while [ $# -gt 0 ]; do
@@ -13,10 +13,10 @@ while [ $# -gt 0 ]; do
     --login)
       LOGIN=1
       shift
-      break # everything after --login goes to "aihead login"
+      break # everything after --login goes to "peek login"
       ;;
     -h|--help)
-      echo "usage: install.sh [--login [aihead login args...]]"
+      echo "usage: install.sh [--login [peek login args...]]"
       exit 0
       ;;
     *)
@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$(uname -s)" != "Linux" ]; then
-  echo "aihead supports Linux only." >&2
+  echo "peek supports Linux only." >&2
   exit 1
 fi
 
@@ -41,10 +41,10 @@ case "$(uname -m)" in
 esac
 
 mkdir -p "$INSTALL_DIR"
-TMP="$(mktemp "$INSTALL_DIR/.aihead.XXXXXX")"
+TMP="$(mktemp "$INSTALL_DIR/.peek.XXXXXX")"
 trap 'rm -f "$TMP"' EXIT INT TERM
 
-URL="$HUB_URL/dl/aihead-linux-$ARCH"
+URL="$HUB_URL/dl/peek-linux-$ARCH"
 echo "Downloading $URL"
 if command -v curl >/dev/null 2>&1; then
   if [ -n "$CA_FILE" ]; then
@@ -64,8 +64,8 @@ else
 fi
 
 chmod +x "$TMP"
-mv -f "$TMP" "$INSTALL_DIR/aihead" # atomic rename; safe for a running binary
-echo "Installed $INSTALL_DIR/aihead"
+mv -f "$TMP" "$INSTALL_DIR/peek" # atomic rename; safe for a running binary
+echo "Installed $INSTALL_DIR/peek"
 
 case ":$PATH:" in
   *":$INSTALL_DIR:"*) ;;
@@ -74,12 +74,12 @@ esac
 
 if [ "$LOGIN" -eq 1 ]; then
   if [ -n "$CA_FILE" ]; then
-    exec "$INSTALL_DIR/aihead" login --server "$HUB_URL" --cacert "$CA_FILE" "$@"
+    exec "$INSTALL_DIR/peek" login --server "$HUB_URL" --cacert "$CA_FILE" "$@"
   fi
-  exec "$INSTALL_DIR/aihead" login --server "$HUB_URL" "$@"
+  exec "$INSTALL_DIR/peek" login --server "$HUB_URL" "$@"
 fi
 
 echo
 echo "Next steps:"
-echo "  aihead login --server $HUB_URL   # approve the device; also installs the background sync daemon"
-echo "  aihead status                       # check login and last sync"
+echo "  peek login --server $HUB_URL   # approve the device; also installs the background sync daemon"
+echo "  peek status                       # check login and last sync"

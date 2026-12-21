@@ -12,12 +12,12 @@ import (
 )
 
 // UnitName is the systemd user unit.
-const UnitName = "aihead.service"
+const UnitName = "peek.service"
 
 // ErrSystemdUnavailable means systemctl is not installed.
 var ErrSystemdUnavailable = errors.New("systemctl not found")
 
-// Systemd manages the aihead systemd user unit. All outside access goes
+// Systemd manages the peek systemd user unit. All outside access goes
 // through its fields so tests never touch the real systemd.
 type Systemd struct {
 	// UnitDir is the user unit directory (~/.config/systemd/user).
@@ -89,7 +89,7 @@ func UnitFile(binPath string, env []EnvVar) string {
 		envLines.WriteString("Environment=" + quoteEnv(e.Name+"="+e.Value) + "\n")
 	}
 	return fmt.Sprintf(`[Unit]
-Description=ai-head sync daemon
+Description=Peek sync daemon
 After=network-online.target
 Wants=network-online.target
 

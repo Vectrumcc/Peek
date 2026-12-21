@@ -11,11 +11,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/johannSo/ai-head/internal/server/activity"
-	"github.com/johannSo/ai-head/internal/server/crypto"
-	"github.com/johannSo/ai-head/internal/server/deps"
-	"github.com/johannSo/ai-head/internal/server/httpx"
-	"github.com/johannSo/ai-head/internal/server/store"
+	"github.com/johannSo/Peek/internal/server/activity"
+	"github.com/johannSo/Peek/internal/server/crypto"
+	"github.com/johannSo/Peek/internal/server/deps"
+	"github.com/johannSo/Peek/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/store"
 )
 
 // Mount registers the session-protected management API (sidecar admin, keys,
@@ -107,7 +107,7 @@ func (a *api) createKey(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, 400, "name required")
 		return
 	}
-	key := crypto.NewToken("aih_key_")
+	key := crypto.NewToken("peek_key_")
 	enc, err := a.d.Box.Seal([]byte(key))
 	if err != nil {
 		httpx.Error(w, 500, err.Error())

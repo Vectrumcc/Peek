@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/johannSo/ai-head/internal/cli/manifest"
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/skillpack"
+	"github.com/johannSo/Peek/internal/cli/manifest"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/skillpack"
 )
 
 var (
@@ -96,8 +96,8 @@ func installDir(src, skillsDir, name string) error {
 		return err
 	}
 	target := filepath.Join(skillsDir, name)
-	tmp := filepath.Join(skillsDir, "."+name+".aihead-tmp")
-	old := filepath.Join(skillsDir, "."+name+".aihead-old")
+	tmp := filepath.Join(skillsDir, "."+name+".peek-tmp")
+	old := filepath.Join(skillsDir, "."+name+".peek-old")
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}

@@ -6,10 +6,10 @@ import (
 	"path"
 	"strings"
 
-	"github.com/johannSo/ai-head/internal/server/httpx"
+	"github.com/johannSo/Peek/internal/server/httpx"
 )
 
-const noUI = `<!doctype html><meta charset="utf-8"><title>ai-head</title>
+const noUI = `<!doctype html><meta charset="utf-8"><title>Peek</title>
 <body style="font-family:sans-serif;padding:2rem"><h1>UI not built</h1><p>UI not built — run <code>make web</code></p></body>`
 
 func isAPIPath(p string) bool {

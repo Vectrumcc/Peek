@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-func TestChildEnvStripsAiheadVars(t *testing.T) {
-	env := childEnv([]string{"PATH=/bin", "AIHEAD_SECRET_KEY=abc", "AIHEAD_DATA=/data", "HOME=/root"}, map[string]string{"TOKEN": "x"})
+func TestChildEnvStripsPeekVars(t *testing.T) {
+	env := childEnv([]string{"PATH=/bin", "PEEK_SECRET_KEY=abc", "PEEK_DATA=/data", "HOME=/root"}, map[string]string{"TOKEN": "x"})
 	slices.Sort(env)
 	want := []string{"HOME=/root", "PATH=/bin", "TOKEN=x"}
 	if !slices.Equal(env, want) {

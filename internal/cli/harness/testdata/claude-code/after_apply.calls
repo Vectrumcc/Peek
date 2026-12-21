@@ -1,4 +1,4 @@
 claude mcp remove --scope user stale
-claude mcp remove --scope user aihead
-claude mcp add-json --scope user aihead - <<< {"type":"http","url":"https://hub.example/mcp","headers":{"Authorization":"Bearer aih_mcp_abc"}}
+claude mcp remove --scope user peek
+claude mcp add-json --scope user peek - <<< {"type":"http","url":"https://hub.example/mcp","headers":{"Authorization":"Bearer peek_mcp_abc"}}
 claude mcp add-json --scope user files - <<< {"type":"stdio","command":"npx","args":["-y","@mcp/files","/tmp"],"env":{"API_TOKEN":"s3cr\"et","DEBUG":"1"}}

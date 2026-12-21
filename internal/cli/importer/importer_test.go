@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/johannSo/ai-head/internal/cli/harness"
-	"github.com/johannSo/ai-head/internal/cli/manifest"
-	"github.com/johannSo/ai-head/internal/protocol"
-	"github.com/johannSo/ai-head/internal/skillpack"
+	"github.com/johannSo/Peek/internal/cli/harness"
+	"github.com/johannSo/Peek/internal/cli/manifest"
+	"github.com/johannSo/Peek/internal/protocol"
+	"github.com/johannSo/Peek/internal/skillpack"
 )
 
 func write(t *testing.T, path, body string) {
@@ -52,8 +52,8 @@ func TestImportFindsUnmanaged(t *testing.T) {
 	write(t, home+"/.claude.json", `{"mcpServers":{
 	  "foo":{"type":"stdio","command":"foo","args":["-x"]},
 	  "owned":{"type":"stdio","command":"o"},
-	  "aihead":{"type":"http","url":"http://h/mcp"},
-	  "aihead-extra":{"type":"http","url":"http://h/mcp2"}}}`)
+	  "peek":{"type":"http","url":"http://h/mcp"},
+	  "peek-extra":{"type":"http","url":"http://h/mcp2"}}}`)
 	// Codex MCP entry.
 	write(t, home+"/.codex/config.toml", "[mcp_servers.cx]\ncommand = \"cx\"\n")
 

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/johannSo/ai-head/internal/cli/config"
+	"github.com/johannSo/Peek/internal/cli/config"
 )
 
 func TestUnauthorizedError(t *testing.T) {
@@ -21,7 +21,7 @@ func TestUnauthorizedError(t *testing.T) {
 		http.Error(w, `{"error":"no"}`, http.StatusUnauthorized)
 	}))
 	defer srv.Close()
-	c := New(config.Config{Server: srv.URL, Token: "aih_dev_bad"})
+	c := New(config.Config{Server: srv.URL, Token: "peek_dev_bad"})
 	if _, err := c.State(context.Background()); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("State err = %v", err)
 	}
@@ -33,14 +33,14 @@ func TestUnauthorizedError(t *testing.T) {
 
 func TestStateSendsBearerAndUserAgent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer aih_dev_ok" || !strings.HasPrefix(r.UserAgent(), "aihead/") {
+		if r.Header.Get("Authorization") != "Bearer peek_dev_ok" || !strings.HasPrefix(r.UserAgent(), "peek/") {
 			http.Error(w, "bad headers", 400)
 			return
 		}
 		fmt.Fprint(w, `{"revision":"r1"}`)
 	}))
 	defer srv.Close()
-	st, err := New(config.Config{Server: srv.URL, Token: "aih_dev_ok"}).State(context.Background())
+	st, err := New(config.Config{Server: srv.URL, Token: "peek_dev_ok"}).State(context.Background())
 	if err != nil || st.Revision != "r1" {
 		t.Fatalf("st=%+v err=%v", st, err)
 	}
