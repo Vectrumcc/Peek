@@ -23,14 +23,14 @@ export function fillDays(points: DayPoint[], days: number, now = new Date()): Da
 
 const shortDay = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
-/** Requests per day as thin columns in the accent colour. `compact` drops the axes (sparkline use). */
-export function DailyBars({ data, compact = false, className }: { data: DayPoint[]; compact?: boolean; className?: string }) {
+/** Requests per day as thin columns in the accent colour. */
+export function DailyBars({ data }: { data: DayPoint[] }) {
   return (
-    <ChartContainer config={config} className={className ?? (compact ? 'h-16 w-full' : 'h-56 w-full')}>
-      <BarChart data={data} margin={compact ? { top: 4, right: 0, bottom: 0, left: 0 } : { top: 8, right: 4, bottom: 0, left: 0 }} barCategoryGap={compact ? 2 : '20%'}>
-        {!compact && <CartesianGrid vertical={false} stroke="var(--border)" />}
-        {!compact && <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} tickFormatter={shortDay} minTickGap={16} />}
-        {!compact && <YAxis tickLine={false} axisLine={false} width={36} allowDecimals={false} tickFormatter={formatCompact} />}
+    <ChartContainer config={config} className="h-56 w-full">
+      <BarChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }} barCategoryGap="20%">
+        <CartesianGrid vertical={false} stroke="var(--border)" />
+        <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} tickFormatter={shortDay} minTickGap={16} />
+        <YAxis tickLine={false} axisLine={false} width={36} allowDecimals={false} tickFormatter={formatCompact} />
         <ChartTooltip
           cursor={{ fill: 'var(--muted)', opacity: 0.5 }}
           content={

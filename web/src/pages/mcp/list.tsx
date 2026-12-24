@@ -1,12 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BracesIcon, InfoIcon, PlusIcon, ServerIcon, WandSparklesIcon } from 'lucide-react'
+import { BracesIcon, InfoIcon, PlusIcon, ServerIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
 import { StatusDot } from '@/components/status-dot'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -19,7 +18,7 @@ import { McpForm } from './form'
 
 export function McpStatus({ s }: { s: McpServer }) {
   if (!s.enabled) return <StatusDot status="idle" label="Disabled" />
-  if (s.mode === 'local') return <StatusDot status="idle" label="On devices" />
+  if (s.mode === 'local') return null // the hub can't know
   if (s.status === 'ok') return <StatusDot status="ok" label="Connected" />
   if (s.status === 'needs_reauth') return <StatusDot status="warn" label="Sign-in needed" />
   if (s.status === 'error') return <StatusDot status="error" label="Error" />
@@ -28,6 +27,9 @@ export function McpStatus({ s }: { s: McpServer }) {
 
 /** The hub can reach it without the owner doing anything first. */
 const testable = (s: McpServer) => s.mode === 'remote' && s.enabled && s.auth !== 'oauth'
+
+const count = (n: number, noun: string) => (n === 0 ? '' : `${n} ${noun}${n === 1 ? '' : 's'}`)
+const usedBy = (s: McpServer) => [count(s.usedBy.devices, 'device'), count(s.usedBy.clients, 'client')].filter(Boolean).join(', ') || 'Unused'
 
 const COMMAND_PLACEHOLDER = 'claude mcp add --transport http sentry https://mcp.sentry.dev/mcp'
 
@@ -42,10 +44,8 @@ function CommandPaste({ onParsed }: { onParsed: (p: McpParsed) => void }) {
     if (command.trim()) parse.mutate(command)
   }
   return (
-    <div className="space-y-1.5 rounded-lg border border-dashed p-3">
-      <Label htmlFor="mcp-paste" className="flex items-center gap-1.5">
-        <WandSparklesIcon className="size-3.5 text-muted-foreground" aria-hidden /> Paste an install command
-      </Label>
+    <div className="space-y-1.5 border-b pb-5">
+      <Label htmlFor="mcp-paste">Install command, URL or JSON</Label>
       <div className="flex items-start gap-2">
         <Textarea
           id="mcp-paste"
@@ -74,13 +74,7 @@ function CommandPaste({ onParsed }: { onParsed: (p: McpParsed) => void }) {
           {parse.isPending ? 'Reading...' : 'Fill'}
         </Button>
       </div>
-      {parse.isError ? (
-        <p className="text-xs text-destructive" role="alert">{parse.error.message}</p>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          <span className="font-mono">claude mcp add</span>, <span className="font-mono">codex mcp add</span>, <span className="font-mono">gemini mcp add</span>, a server URL or a JSON snippet. The fields below fill in for you to check.
-        </p>
-      )}
+      {parse.isError && <p className="text-xs text-destructive" role="alert">{parse.error.message}</p>}
     </div>
   )
 }
@@ -111,7 +105,7 @@ function AddDialog({ trigger }: { trigger: ReactNode }) {
       <DialogContent keepOpen className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Add MCP server</DialogTitle>
-          <DialogDescription>Paste the command from the server's docs, or fill in the fields yourself.</DialogDescription>
+          <DialogDescription>Paste it from the server's docs to fill in the form, or fill it in yourself.</DialogDescription>
         </DialogHeader>
         <CommandPaste onParsed={(p) => setParsed((prev) => ({ n: (prev?.n ?? 0) + 1, p }))} />
         {notes.length > 0 && (
@@ -231,7 +225,7 @@ export default function McpListPage() {
   const paste = <PasteDialog trigger={<Button size="sm" variant="outline"><BracesIcon /> Paste JSON</Button>} />
   return (
     <>
-      <PageHeader title="MCP servers" description="Upstream tools, run on the hub or on each device." actions={<>{paste}{add}</>} />
+      <PageHeader title="MCP servers" actions={<>{paste}{add}</>} />
       {servers.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : servers.isError ? (
@@ -246,7 +240,6 @@ export default function McpListPage() {
                 <TableHead>Server</TableHead>
                 <TableHead>Runs</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Tools</TableHead>
                 <TableHead>Used by</TableHead>
               </TableRow>
             </TableHeader>
@@ -258,12 +251,11 @@ export default function McpListPage() {
                     <div className="max-w-xs truncate font-mono text-xs text-muted-foreground">{s.transport === 'http' ? s.url : [s.command, ...s.args].join(' ')}</div>
                   </TableCell>
                   <TableCell>
-                    <Badge variant="outline" className="font-normal">{s.mode === 'remote' ? 'Hub' : 'Device'} · {s.transport}</Badge>
+                    {s.mode === 'remote' ? 'On the hub' : 'On devices'}
                   </TableCell>
                   <TableCell><McpStatus s={s} /></TableCell>
-                  <TableCell className="text-sm">{s.tools.length || <span className="text-muted-foreground">-</span>}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">
-                    {s.usedBy.devices} device{s.usedBy.devices === 1 ? '' : 's'}, {s.usedBy.clients} client{s.usedBy.clients === 1 ? '' : 's'}
+                    {usedBy(s)}
                   </TableCell>
                 </TableRow>
               ))}

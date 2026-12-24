@@ -60,7 +60,7 @@ function Detail({ client, servers }: { client: Client; servers: McpServer[] }) {
     <>
       <PageHeader
         title={client.name}
-        description={`Last used ${timeAgo(client.lastUsedAt)}. Gateway: ${client.url}`}
+        description={client.lastUsedAt ? `Last used ${timeAgo(client.lastUsedAt)}` : 'Never used'}
         actions={
           <>
             <ConfirmDialog
@@ -93,10 +93,7 @@ function Detail({ client, servers }: { client: Client; servers: McpServer[] }) {
 
       <section className="mb-8 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold">Server access</h2>
-            <p className="text-xs text-muted-foreground">Only enabled remote servers can be served through the gateway. Expand a server to turn off individual tools for this client.</p>
-          </div>
+          <h2 className="text-sm font-semibold">Server access</h2>
           <div className="flex gap-2">
             {dirty && <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>Discard</Button>}
             <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving...' : 'Save access'}</Button>

@@ -110,7 +110,6 @@ export default function ClientsListPage() {
                 <TableHead>Client</TableHead>
                 <TableHead>Servers</TableHead>
                 <TableHead>Last used</TableHead>
-                <TableHead>Created</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -119,7 +118,6 @@ export default function ClientsListPage() {
                   <TableCell><Link to={`/clients/${c.id}`} className="font-medium hover:underline">{c.name}</Link></TableCell>
                   <TableCell className="max-w-xs truncate font-mono text-xs">{c.servers.length ? c.servers.map((s) => s.name).join(', ') : <span className="font-sans text-sm text-muted-foreground">None</span>}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{timeAgo(c.lastUsedAt)}</TableCell>
-                  <TableCell className="text-sm text-muted-foreground">{timeAgo(c.createdAt)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

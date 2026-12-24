@@ -3,7 +3,6 @@ import { CheckCircle2Icon, CircleIcon, TriangleAlertIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { CodeBlock } from '@/components/code-block'
-import { DailyBars, fillDays } from '@/components/daily-bars'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
 import { StatusDot } from '@/components/status-dot'
@@ -12,16 +11,6 @@ import { api } from '@/lib/api'
 import { formatUsd, timeAgo } from '@/lib/format'
 import type { Dashboard } from '@/lib/types'
 import { conflictLabel } from '@/pages/devices/list'
-
-function Tile({ label, value, hint, to }: { label: string; value: ReactNode; hint?: string; to: string }) {
-  return (
-    <Link to={to} className="rounded-lg border p-4 outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
-      {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
-    </Link>
-  )
-}
 
 function Step({ n, done, children }: { n: number; done?: boolean; children: ReactNode }) {
   return (
@@ -39,10 +28,7 @@ function Checklist({ d }: { d: Dashboard }) {
   const link = 'font-medium underline-offset-4 hover:underline'
   return (
     <section className="space-y-4 rounded-lg border p-4">
-      <div>
-        <h2 className="text-sm font-medium">Get started</h2>
-        <p className="text-xs text-muted-foreground">From an empty hub to skills and MCP servers on your first machine.</p>
-      </div>
+      <h2 className="text-sm font-medium">Get started</h2>
       <ol className="space-y-4">
         <Step n={1} done={mcp}><Link to="/mcp-servers" className={link}>Add an MCP server</Link></Step>
         <Step n={2} done={skill}><Link to="/skills" className={link}>Add a skill</Link></Step>
@@ -63,15 +49,14 @@ export default function DashboardPage() {
   if (q.isError) return <><PageHeader title="Dashboard" /><EmptyState title="Couldn't load dashboard" description={q.error.message} /></>
   const d = q.data
   const setupDone = d.checklist.mcp && d.checklist.skill && d.checklist.device && d.checklist.assigned
-  const week = fillDays(d.usage7d, 7)
-  const requests = week.reduce((s, p) => s + p.requests, 0)
-  const cost = week.reduce((s, p) => s + p.cost, 0)
+  const requests = d.usage7d.reduce((s, p) => s + p.requests, 0)
+  const cost = d.usage7d.reduce((s, p) => s + p.cost, 0)
   const errors = d.syncErrors ?? []
   const syncs = d.recentSyncs ?? []
 
   return (
     <>
-      <PageHeader title="Dashboard" description="Fleet health at a glance." />
+      <PageHeader title="Dashboard" />
       <div className="space-y-6">
         {errors.length > 0 && (
           <section role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4">
@@ -90,33 +75,13 @@ export default function DashboardPage() {
 
         {!setupDone && <Checklist d={d} />}
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <Tile to="/devices" label="Devices" value={d.counts.devices} hint={`${d.counts.devicesOnline} online`} />
-          <Tile to="/skills" label="Skills" value={d.counts.skills} />
-          <Tile to="/mcp-servers" label="MCP servers" value={d.counts.mcps} />
-          <Tile to="/clients" label="Clients" value={d.counts.clients} />
-          <Tile to="/ai" label="AI accounts" value={d.counts.aiAccounts} />
-        </div>
-
-        <div className="grid gap-6 lg:grid-cols-2">
-          <section className="space-y-3 rounded-lg border p-4">
-            <div className="flex items-baseline justify-between gap-3">
-              <h2 className="text-sm font-medium">AI proxy, last 7 days</h2>
-              <Link to="/ai?tab=usage" className="text-xs text-muted-foreground hover:underline">Details</Link>
-            </div>
-            <div className="flex gap-8">
-              <div><p className="text-xs text-muted-foreground">Requests</p><p className="text-2xl font-semibold tracking-tight tabular-nums">{requests.toLocaleString()}</p></div>
-              <div><p className="text-xs text-muted-foreground">Cost</p><p className="text-2xl font-semibold tracking-tight tabular-nums">{formatUsd(cost)}</p></div>
-            </div>
-            <DailyBars data={week} compact />
-          </section>
-
-          <section className="space-y-3 rounded-lg border p-4">
+        {(setupDone || syncs.length > 0) && (
+          <section className="space-y-2">
             <h2 className="text-sm font-medium">Recent syncs</h2>
             {syncs.length === 0 ? (
               <p className="text-sm text-muted-foreground">No device has synced yet.</p>
             ) : (
-              <ul className="divide-y">
+              <ul className="divide-y rounded-lg border px-3">
                 {syncs.map((s) => (
                   <li key={s.deviceId} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <Link to={`/devices/${s.deviceId}`} className="truncate font-medium hover:underline">{s.name}</Link>
@@ -129,7 +94,13 @@ export default function DashboardPage() {
               </ul>
             )}
           </section>
-        </div>
+        )}
+
+        {requests > 0 && (
+          <p className="text-sm text-muted-foreground">
+            AI proxy, last 7 days: {requests.toLocaleString()} request{requests === 1 ? '' : 's'}, {formatUsd(cost)}. <Link to="/ai?tab=usage" className="text-foreground underline underline-offset-4">See usage</Link>
+          </p>
+        )}
       </div>
     </>
   )

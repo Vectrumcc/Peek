@@ -18,7 +18,7 @@ import type { AiKey, AiKeyCreated, Settings } from '@/lib/types'
 
 const keysKey = ['ai', 'keys'] as const
 
-export function useHubUrl() {
+function useHubUrl() {
   const s = useQuery({ queryKey: ['settings'], queryFn: () => api.get<Settings>('/api/settings'), staleTime: 30_000 })
   return s.data?.effectivePublicUrl ?? window.location.origin
 }
@@ -123,7 +123,7 @@ export default function KeysTab() {
     <div className="space-y-4">
       {/* Outside the list/empty conditional so the one-time key survives the list refetch. */}
       <CreateDialog open={creating} setOpen={setCreating} />
-      <p className="text-sm text-muted-foreground">Peek keys let your devices and tools use this proxy. Devices get their own key automatically when 'AI proxy' is enabled for a harness on the device page.</p>
+      <p className="text-sm text-muted-foreground">For tools outside your devices. Devices get their own key when you switch on the AI proxy for them.</p>
       {keys.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : keys.isError ? (
@@ -138,10 +138,8 @@ export default function KeysTab() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Name</TableHead>
-                  <TableHead>Key</TableHead>
                   <TableHead>Device</TableHead>
                   <TableHead>Last used</TableHead>
-                  <TableHead>Created</TableHead>
                   <TableHead className="w-12" />
                 </TableRow>
               </TableHeader>
@@ -149,10 +147,8 @@ export default function KeysTab() {
                 {keys.data.map((k) => (
                   <TableRow key={k.id}>
                     <TableCell className="font-medium">{k.name}</TableCell>
-                    <TableCell className="font-mono text-xs">{k.prefix ? `${k.prefix}...` : ''}</TableCell>
-                    <TableCell className="text-sm">{k.deviceId ? <Link to={`/devices/${k.deviceId}`} className="hover:underline">{k.deviceName || 'Device'}</Link> : <span className="text-muted-foreground">Manual</span>}</TableCell>
+                    <TableCell className="text-sm">{k.deviceId ? <Link to={`/devices/${k.deviceId}`} className="hover:underline">{k.deviceName || 'Device'}</Link> : <span className="text-muted-foreground">None</span>}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{timeAgo(k.lastUsedAt)}</TableCell>
-                    <TableCell className="text-sm text-muted-foreground">{timeAgo(k.createdAt)}</TableCell>
                     <TableCell>
                       <ConfirmDialog
                         trigger={<Button variant="ghost" size="icon-sm" aria-label={`Revoke ${k.name}`}><Trash2Icon /></Button>}

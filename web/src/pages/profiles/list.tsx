@@ -12,7 +12,6 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
-import { timeAgo } from '@/lib/format'
 import type { Profile } from '@/lib/types'
 
 function CreateDialog({ open, setOpen }: { open: boolean; setOpen: (o: boolean) => void }) {
@@ -73,7 +72,6 @@ export default function ProfilesListPage() {
               <TableRow>
                 <TableHead>Profile</TableHead>
                 <TableHead>Devices</TableHead>
-                <TableHead>Created</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -81,7 +79,6 @@ export default function ProfilesListPage() {
                 <TableRow key={p.id}>
                   <TableCell><Link to={`/profiles/${p.id}`} className="font-medium hover:underline">{p.name}</Link></TableCell>
                   <TableCell className="text-sm">{p.deviceCount}</TableCell>
-                  <TableCell className="text-sm text-muted-foreground">{timeAgo(p.createdAt)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

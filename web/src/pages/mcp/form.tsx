@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { CopyField } from '@/components/code-block'
 import { fromRows, KeyValueEditor, MASK, toRows, type KVRow } from '@/components/key-value-editor'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,16 +11,16 @@ import { cn } from '@/lib/utils'
 export const MCP_NAME_RE = /^[a-z0-9][a-z0-9-]{0,47}$/
 
 const MODES: { value: McpMode; title: string; help: string }[] = [
-  { value: 'remote', title: 'Remote', help: 'Runs on the hub; devices and clients reach it through the Peek gateway.' },
-  { value: 'local', title: 'Local', help: "Written into each device's harness config; runs on that machine. Use for filesystem/browser tools." },
+  { value: 'remote', title: 'On the hub', help: 'Devices and clients reach it through Peek.' },
+  { value: 'local', title: 'On each device', help: 'For tools that need the machine itself, such as files or a browser.' },
 ]
 
 function Choice<T extends string>({ name, value, current, onSelect, title, help }: { name: string; value: T; current: T; onSelect: (v: T) => void; title: string; help?: string }) {
   return (
-    <label className={cn('flex cursor-pointer items-start gap-2.5 rounded-md border p-3 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring', current === value && 'border-primary bg-accent')}>
+    <label className="flex cursor-pointer items-start gap-2 text-sm">
       <input type="radio" name={name} value={value} checked={current === value} onChange={() => onSelect(value)} className="mt-1 accent-[var(--primary)]" />
       <span>
-        <span className="font-medium">{title}</span>
+        {title}
         {help && <span className="block text-xs text-muted-foreground">{help}</span>}
       </span>
     </label>
@@ -43,6 +44,8 @@ export function McpForm({ initial, draft, submitLabel, pending, onSubmit }: { in
   const [clientSecret, setClientSecret] = useState(manual && initial?.oauth?.hasClientSecret ? MASK : '')
   const [scopes, setScopes] = useState(initial?.oauth?.scopes ?? '')
   const [touched, setTouched] = useState(false)
+  // Most servers register a client by themselves, so these fields stay folded unless they are in use.
+  const [ownClient] = useState(() => !!(clientId || scopes))
 
   // Changing a stored manual client ID drops its secret on save, so the masked secret no longer applies.
   const secretDropped = clientSecret === MASK && clientId.trim() !== (initial?.oauth?.clientId ?? '')
@@ -75,11 +78,11 @@ export function McpForm({ initial, draft, submitLabel, pending, onSubmit }: { in
       <div className="space-y-1.5">
         <Label htmlFor="mcp-name">Name</Label>
         <Input id="mcp-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="github" className="font-mono" autoComplete="off" spellCheck={false} aria-invalid={touched && !!nameError} />
-        <p className={cn('text-xs', touched && nameError ? 'text-destructive' : 'text-muted-foreground')}>{touched && nameError ? nameError : 'Lowercase slug. Gateway tools are named <name>__<tool>.'}</p>
+        <p className={cn('text-xs', touched && nameError ? 'text-destructive' : 'text-muted-foreground')}>{touched && nameError ? nameError : 'Lowercase letters, digits and dashes.'}</p>
       </div>
       <fieldset className="space-y-1.5">
         <legend className="text-sm font-medium">Where it runs</legend>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="space-y-1.5">
           {MODES.map((m) => (
             <Choice key={m.value} name="mcp-mode" value={m.value} current={mode} onSelect={setMode} title={m.title} help={m.help} />
           ))}
@@ -87,9 +90,9 @@ export function McpForm({ initial, draft, submitLabel, pending, onSubmit }: { in
       </fieldset>
       <fieldset className="space-y-1.5">
         <legend className="text-sm font-medium">Transport</legend>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Choice name="mcp-transport" value="stdio" current={transport} onSelect={setTransport} title="stdio" help="Launch a command." />
-          <Choice name="mcp-transport" value="http" current={transport} onSelect={setTransport} title="http" help="Streamable HTTP endpoint." />
+        <div className="flex gap-6">
+          <Choice name="mcp-transport" value="stdio" current={transport} onSelect={setTransport} title="Command (stdio)" />
+          <Choice name="mcp-transport" value="http" current={transport} onSelect={setTransport} title="URL (http)" />
         </div>
       </fieldset>
       {transport === 'stdio' ? (
@@ -117,7 +120,7 @@ export function McpForm({ initial, draft, submitLabel, pending, onSubmit }: { in
           {mode === 'remote' && (
             <fieldset className="space-y-1.5">
               <legend className="text-sm font-medium">Authentication</legend>
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div className="flex flex-wrap gap-x-6 gap-y-1.5">
                 <Choice name="mcp-auth" value="none" current={auth} onSelect={setAuth} title="None" />
                 <Choice name="mcp-auth" value="headers" current={auth} onSelect={setAuth} title="Headers or token" />
                 <Choice name="mcp-auth" value="oauth" current={auth} onSelect={setAuth} title="OAuth sign-in" />
@@ -131,8 +134,17 @@ export function McpForm({ initial, draft, submitLabel, pending, onSubmit }: { in
             </div>
           )}
           {mode === 'remote' && auth === 'oauth' && (
-            <div className="space-y-4">
-              <p className="text-xs text-muted-foreground">Sign in from the server page after saving. Leave the client fields empty to register automatically.</p>
+            <>
+            {!initial && <p className="text-xs text-muted-foreground">You sign in on the server's page after adding it.</p>}
+            <details open={ownClient}>
+              <summary className="cursor-pointer text-sm">Use your own OAuth client</summary>
+              <div className="mt-3 space-y-4">
+              {initial?.oauth?.redirectUri && (
+                <div className="space-y-1.5">
+                  <p className="text-sm font-medium">Redirect URI to register with the provider</p>
+                  <CopyField value={initial.oauth.redirectUri} />
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label htmlFor="mcp-oauth-client-id">Client ID</Label>
                 {initial?.oauth && !manual && initial.oauth.clientId && !clientId ? (
@@ -149,7 +161,9 @@ export function McpForm({ initial, draft, submitLabel, pending, onSubmit }: { in
                 <Label htmlFor="mcp-oauth-scopes">Scopes</Label>
                 <Input id="mcp-oauth-scopes" value={scopes} onChange={(e) => setScopes(e.target.value)} placeholder="Optional, space-separated" className="font-mono" autoComplete="off" spellCheck={false} />
               </div>
-            </div>
+              </div>
+            </details>
+            </>
           )}
         </>
       )}

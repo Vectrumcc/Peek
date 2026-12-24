@@ -5,7 +5,6 @@ import { CodeBlock } from '@/components/code-block'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
 import { StatusDot } from '@/components/status-dot'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -58,7 +57,7 @@ export default function DevicesListPage() {
 
   return (
     <>
-      <PageHeader title="Devices" description="Machines running the Peek CLI (peek)." actions={devices.data?.length ? <AddDeviceDialog /> : undefined} />
+      <PageHeader title="Devices" actions={devices.data?.length ? <AddDeviceDialog /> : undefined} />
       {devices.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : devices.isError ? (
@@ -80,7 +79,6 @@ export default function DevicesListPage() {
                 <TableHead>Harnesses</TableHead>
                 <TableHead>Profile</TableHead>
                 <TableHead>Last sync</TableHead>
-                <TableHead>CLI</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -96,20 +94,13 @@ export default function DevicesListPage() {
                     <StatusDot status={d.online ? 'ok' : 'idle'} label={d.online ? 'Online' : 'Offline'} />
                   </TableCell>
                   <TableCell>
-                    <div className="flex flex-wrap gap-1">
-                      {d.harnesses.length === 0 ? <span className="text-sm text-muted-foreground">none</span> : d.harnesses.map((h) => (
-                        <Badge key={h} variant="outline" className="font-normal">
-                          {harnessLabel(h)}
-                        </Badge>
-                      ))}
-                    </div>
+                    {d.harnesses.length === 0 ? <span className="text-muted-foreground">None</span> : d.harnesses.map(harnessLabel).join(', ')}
                   </TableCell>
                   <TableCell className="text-sm">{(d.profileId && profileName.get(d.profileId)) || <span className="text-muted-foreground">None</span>}</TableCell>
                   <TableCell>
                     <SyncStatus d={d} />
                     <div className="text-xs text-muted-foreground">{timeAgo(d.lastSyncAt)}</div>
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{d.cliVersion}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

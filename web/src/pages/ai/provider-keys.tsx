@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { KeyRoundIcon, PlusIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { KeyRoundIcon, PlusIcon, Trash2Icon } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { KeyValueEditor, type KVRow } from '@/components/key-value-editor'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -14,8 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
-import type { AiAccount, AiProviderKey, AiProviderKeyBody, KeyKind } from '@/lib/types'
-import { accountsKey } from './accounts'
+import type { AiProviderKey, AiProviderKeyBody, KeyKind } from '@/lib/types'
 import { aliasesKey } from './models'
 import { statusKey } from './status-banner'
 
@@ -29,7 +27,6 @@ const URL_PLACEHOLDER: Record<KeyKind, string> = {
   gemini: 'Leave empty for the official API',
   'openai-compat': 'https://openrouter.ai/api/v1',
 }
-const NOTICE_KEY = 'peek.ai.v1KeysNoticeDismissed'
 
 function AddDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
@@ -58,7 +55,7 @@ function AddDialog({ onClose }: { onClose: () => void }) {
     if (!valid) return
     save.mutate({
       kind,
-      name: name.trim(),
+      name: compat ? name.trim() : '',
       baseUrl: baseUrl.trim(),
       apiKey: apiKey.trim(),
       models: models.filter((m) => m.key.trim()).map((m) => ({ name: m.key.trim(), alias: m.value.trim() })),
@@ -69,7 +66,7 @@ function AddDialog({ onClose }: { onClose: () => void }) {
       <DialogContent keepOpen className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Add provider key</DialogTitle>
-          <DialogDescription>Requests for matching models use this key. The key is stored by the proxy and never shown again.</DialogDescription>
+          <DialogDescription>Requests for matching models use this key.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <div className="space-y-1.5">
@@ -79,11 +76,13 @@ function AddDialog({ onClose }: { onClose: () => void }) {
               <SelectContent>{KINDS.map((k) => <SelectItem key={k} value={k}>{KIND_LABELS[k]}</SelectItem>)}</SelectContent>
             </Select>
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pk-name">Name{!compat && ' (optional)'}</Label>
-            <Input id="pk-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={compat ? 'OpenRouter' : 'Personal key'} maxLength={100} autoFocus />
-            {!compat && <p className="text-xs text-muted-foreground">Only OpenAI-compatible keys keep a name.</p>}
-          </div>
+          {/* The proxy only keeps a name for these. */}
+          {compat && (
+            <div className="space-y-1.5">
+              <Label htmlFor="pk-name">Name</Label>
+              <Input id="pk-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="OpenRouter" maxLength={100} />
+            </div>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="pk-url">Base URL{compat && ' (required)'}</Label>
             <Input id="pk-url" className="font-mono text-xs" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={URL_PLACEHOLDER[kind]} spellCheck={false} />
@@ -106,26 +105,8 @@ function AddDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-function V1Notice() {
-  const [hidden, setHidden] = useState(() => localStorage.getItem(NOTICE_KEY) === '1')
-  if (hidden) return null
-  return (
-    <div className="flex items-start gap-2 rounded-lg border p-3 text-sm">
-      <p className="flex-1">Provider keys from v1 were not carried over — add them here.</p>
-      <Button
-        variant="ghost" size="icon-sm" aria-label="Dismiss notice"
-        onClick={() => {
-          localStorage.setItem(NOTICE_KEY, '1')
-          setHidden(true)
-        }}
-      ><XIcon /></Button>
-    </div>
-  )
-}
-
 export default function ProviderKeysTab() {
   const keys = useQuery({ queryKey: providerKeysKey, queryFn: () => api.get<AiProviderKey[]>('/api/ai/provider-keys') })
-  const accounts = useQuery({ queryKey: accountsKey, queryFn: () => api.get<AiAccount[]>('/api/ai/accounts') })
   const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
   const remove = useMutation({
@@ -139,12 +120,10 @@ export default function ProviderKeysTab() {
     onError: (e) => toast.error(`Couldn't delete provider key: ${e.message}`),
   })
   const add = <Button size="sm" onClick={() => setAdding(true)}><PlusIcon /> Add provider key</Button>
-  const nothingYet = keys.data?.length === 0 && accounts.data?.length === 0
 
   return (
     <div className="space-y-4">
       {adding && <AddDialog onClose={() => setAdding(false)} />}
-      {nothingYet && <V1Notice />}
       {keys.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : keys.isError ? (
@@ -169,7 +148,7 @@ export default function ProviderKeysTab() {
               <TableBody>
                 {keys.data.map((k) => (
                   <TableRow key={k.id}>
-                    <TableCell><Badge variant="secondary">{KIND_LABELS[k.kind] ?? k.kind}</Badge></TableCell>
+                    <TableCell>{KIND_LABELS[k.kind] ?? k.kind}</TableCell>
                     <TableCell className="font-medium">{k.name || <span className="font-normal text-muted-foreground">—</span>}</TableCell>
                     <TableCell className="max-w-56 truncate font-mono text-xs" title={k.baseUrl}>{k.baseUrl || <span className="font-sans text-sm text-muted-foreground">Official API</span>}</TableCell>
                     <TableCell className="font-mono text-xs">{k.keyMasked}</TableCell>

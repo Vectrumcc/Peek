@@ -4,7 +4,6 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { CopyField } from '@/components/code-block'
 import { StatusDot } from '@/components/status-dot'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -106,16 +105,12 @@ export function OAuthCard({ server }: { server: McpServer }) {
 
   const state = oauth?.status ?? 'disconnected'
   const s = STATUS[state]
-  const expires = oauth?.expiresAt ? new Date(oauth.expiresAt).toLocaleString() : null
 
   return (
     <section className="mb-8 max-w-xl space-y-3">
       <h2 className="text-sm font-semibold">OAuth sign-in</h2>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <StatusDot status={s.status} label={s.label} />
-          {state === 'connected' && expires && <p className="text-xs text-muted-foreground">Access token expires {expires}; it renews automatically.</p>}
-        </div>
+        <StatusDot status={s.status} label={s.label} />
         <div className="flex gap-2">
           <Button size="sm" variant={state === 'connected' ? 'outline' : 'default'} disabled={connect.isPending || !server.enabled} onClick={() => connect.mutate(loopbackReturn(oauth?.redirectUri) ? window.open('about:blank', '_blank') : null)}>
             {connect.isPending ? 'Redirecting...' : state === 'disconnected' ? 'Connect' : 'Reconnect'}
@@ -131,12 +126,6 @@ export function OAuthCard({ server }: { server: McpServer }) {
           )}
         </div>
       </div>
-      {oauth?.redirectUri && (
-        <div className="space-y-1.5">
-          <p className="text-xs text-muted-foreground">Register this address with the provider if it asks for a redirect URI.</p>
-          <CopyField value={oauth.redirectUri} />
-        </div>
-      )}
       {waiting && state !== 'connected' && (
         <form
           className="space-y-2 rounded-lg border p-3"

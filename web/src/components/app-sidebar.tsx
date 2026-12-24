@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  BookOpenIcon,
   BotIcon,
   ChevronsUpDownIcon,
   KeyRoundIcon,
@@ -11,7 +12,6 @@ import {
   PlugIcon,
   ServerIcon,
   SettingsIcon,
-  SparklesIcon,
   SunIcon,
   type LucideIcon,
 } from 'lucide-react'
@@ -48,7 +48,7 @@ import { useMe, useVersion } from '@/lib/auth'
 const items: { to: string; label: string; icon: LucideIcon; end?: boolean }[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboardIcon, end: true },
   { to: '/devices', label: 'Devices', icon: ServerIcon },
-  { to: '/skills', label: 'Skills', icon: SparklesIcon },
+  { to: '/skills', label: 'Skills', icon: BookOpenIcon },
   { to: '/mcp-servers', label: 'MCP Servers', icon: PlugIcon },
   { to: '/clients', label: 'Clients', icon: KeyRoundIcon },
   { to: '/profiles', label: 'Profiles', icon: LayersIcon },
@@ -104,7 +104,6 @@ export function AppSidebar() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
-              <span className="grid size-8 place-items-center rounded-md bg-sidebar-accent font-mono text-xs uppercase">{me?.username.slice(0, 2)}</span>
               <span className="grid flex-1 text-left leading-tight">
                 <span className="truncate text-sm font-medium">{me?.username}</span>
                 <span className="truncate font-mono text-xs text-muted-foreground">{version ? `hub ${version}` : 'hub'}</span>

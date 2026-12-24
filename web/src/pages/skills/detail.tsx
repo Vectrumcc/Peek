@@ -17,9 +17,6 @@ import { api, ApiError } from '@/lib/api'
 import { timeAgo } from '@/lib/format'
 import type { Skill, SkillFileInfo, SkillVersion } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { SOURCE_LABEL } from './list'
-
-const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`)
 
 /** Asks for an older version; nothing for the current one. */
 const versionQuery = (sep: '?' | '&', old: string | null) => (old ? `${sep}version=${old}` : '')
@@ -114,7 +111,6 @@ function Editor({ skill, old, files, readOnly, leaving, unsaved }: { skill: Skil
               >
                 <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="min-w-0 flex-1 truncate font-mono text-xs">{f.path}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{fmtSize(f.size)}</span>
               </button>
             </li>
           ))}
@@ -171,7 +167,7 @@ function Editor({ skill, old, files, readOnly, leaving, unsaved }: { skill: Skil
             className="h-96 resize-y font-mono text-xs leading-relaxed"
           />
         )}
-        {!readOnly && <p className="text-xs text-muted-foreground">Ctrl/Cmd+S saves. Each save creates a new version that devices pick up on their next sync.</p>}
+        {!readOnly && <p className="text-xs text-muted-foreground">Saving updates every device that has this skill.</p>}
       </div>
     </div>
   )
@@ -219,11 +215,12 @@ function GitSource({ skill }: { skill: Skill }) {
 
 function Versions({ id, current, viewing, onView, readOnly }: { id: string; current: string; viewing: string | null; onView: (hash: string) => void; readOnly: boolean }) {
   const versions = useQuery({ queryKey: ['skill', id, 'versions'], queryFn: () => api.get<SkillVersion[]>(`/api/skills/${id}/versions`) })
+  if (versions.data && versions.data.length < 2) return null
   return (
     <section className="mt-8">
       <h2 className="mb-1 text-sm font-medium">Versions</h2>
       <p className="mb-2 text-xs text-muted-foreground">
-        {readOnly ? 'This skill follows its repository. To stay on an older version, pin it on the device page.' : 'Open an older version to look at it or restore it. Devices can also be pinned to one on their page.'}
+        {readOnly ? 'This skill follows its repository. To stay on an older version, pin it on the device page.' : 'You can pin a device to one of these on its page.'}
       </p>
       {versions.isPending ? (
         <Skeleton className="h-16 w-full" />
@@ -235,8 +232,7 @@ function Versions({ id, current, viewing, onView, readOnly }: { id: string; curr
             <li key={v.hash} className="flex items-center gap-3 px-3 py-2">
               <span className="font-mono text-xs">{v.hash.slice(0, 12)}</span>
               {v.hash === current && <Badge variant="outline" className="font-normal">Current</Badge>}
-              <span className="ml-auto text-xs text-muted-foreground">{fmtSize(v.size)}</span>
-              <span className="w-24 text-right text-xs text-muted-foreground">{timeAgo(v.createdAt)}</span>
+              <span className="ml-auto text-right text-xs text-muted-foreground">{timeAgo(v.createdAt)}</span>
               <span className="flex w-16 justify-end">
                 {v.hash !== current && <Button variant="ghost" size="sm" className="h-7" disabled={v.hash === viewing} aria-label={`View version ${v.hash.slice(0, 12)}`} onClick={() => onView(v.hash)}>{v.hash === viewing ? 'Open' : 'View'}</Button>}
               </span>
@@ -298,12 +294,7 @@ export default function SkillDetailPage() {
     <>
       <PageHeader
         title={s.name}
-        description={
-          <>
-            {s.description || 'No description.'}{' '}
-            <Badge variant="outline" className="ml-1 font-normal">{SOURCE_LABEL[s.sourceType] ?? s.sourceType}</Badge>
-          </>
-        }
+        description={s.description || 'No description.'}
         actions={
           <ConfirmDialog
             trigger={<Button variant="outline" size="sm"><Trash2Icon /> Delete</Button>}

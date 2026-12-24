@@ -75,9 +75,7 @@ export function KeyValueEditor({
       {hint !== undefined ? (
         hint && <p className="text-xs text-muted-foreground">{hint}</p>
       ) : (
-        <p className="text-xs text-muted-foreground">
-          Values are stored encrypted and never shown again; saved ones appear as <span className="font-mono">{MASK}</span>. Leave a masked value as is to keep it, type to replace it, remove the row to delete it.
-        </p>
+        rows.some((r) => r.value === MASK) && <p className="text-xs text-muted-foreground">Saved values stay hidden. Type over one to replace it.</p>
       )}
     </div>
   )
