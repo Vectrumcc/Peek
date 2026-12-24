@@ -8,7 +8,6 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { PageHeader } from '@/components/page-header'
 import { StatusDot } from '@/components/status-dot'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -47,7 +46,7 @@ function RenameButton({ device, onSave }: { device: Device; onSave: (name: strin
 
 function Action({ r }: { r: ItemResult }) {
   if (r.action === 'error') return <StatusDot status="error" label="error" />
-  if (r.action === 'conflict' || r.action === 'skipped') return <StatusDot status="warn" label={r.action} />
+  if (r.action === 'skipped') return <StatusDot status="warn" label={r.action} />
   return r.action
 }
 
@@ -73,15 +72,17 @@ function Conflicts({ device }: { device: Device }) {
 
 function ReportTable({ device }: { device: Device }) {
   const report = device.lastReport
-  if (!report) return <EmptyState title="No sync report yet" description="The device reports after its first sync." />
-  const results = report.results ?? []
+  if (!report) return <p className="text-sm text-muted-foreground">The device reports here after its first sync.</p>
+  // Conflicts are explained at the top of the page.
+  const results = (report.results ?? []).filter((r) => r.action !== 'unchanged' && r.action !== 'conflict')
+  const messages = results.some((r) => r.message)
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
-        Revision <span className="font-mono">{report.revision.slice(0, 8)}</span>, CLI <span className="font-mono">{report.cliVersion}</span>, {timeAgo(device.lastSyncAt)}
+        {timeAgo(device.lastSyncAt)}
       </p>
       {results.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nothing was installed or changed.</p>
+        <p className="text-sm text-muted-foreground">Nothing changed on the machine.</p>
       ) : (
         <div className="rounded-lg border">
           <Table>
@@ -91,7 +92,7 @@ function ReportTable({ device }: { device: Device }) {
                 <TableHead>Kind</TableHead>
                 <TableHead>Name</TableHead>
                 <TableHead>Action</TableHead>
-                <TableHead>Message</TableHead>
+                {messages && <TableHead>Message</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -101,7 +102,7 @@ function ReportTable({ device }: { device: Device }) {
                   <TableCell>{r.kind}</TableCell>
                   <TableCell className="font-mono text-xs">{r.name}</TableCell>
                   <TableCell><Action r={r} /></TableCell>
-                  <TableCell className="whitespace-normal text-xs text-muted-foreground">{r.message}</TableCell>
+                  {messages && <TableCell className="whitespace-normal text-xs text-muted-foreground">{r.message}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>
@@ -167,7 +168,7 @@ export default function DeviceDetailPage() {
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <StatusDot status={d.online ? 'ok' : 'idle'} label={d.online ? 'Online' : `Offline, seen ${timeAgo(d.lastSeenAt)}`} />
             <SyncStatus d={d} />
-            <span className="font-mono text-xs">{d.hostname} · {d.os}/{d.arch} · {d.cliVersion}</span>
+            <span className="font-mono text-xs">{d.hostname}, peek {d.cliVersion}</span>
           </span>
         }
         actions={
@@ -204,10 +205,6 @@ export default function DeviceDetailPage() {
             </SelectContent>
           </Select>
         </label>
-        <span className="flex items-center gap-1.5">
-          <span className="text-muted-foreground">Harnesses</span>
-          {d.harnesses.length === 0 ? 'none' : d.harnesses.map((h) => <Badge key={h} variant="outline" className="font-normal">{harnessLabel(h)}</Badge>)}
-        </span>
       </div>
 
       <Conflicts device={d} />
@@ -219,7 +216,7 @@ export default function DeviceDetailPage() {
       </section>
 
       <section>
-        <h2 className="mb-3 text-sm font-semibold">Last sync report</h2>
+        <h2 className="mb-1 text-sm font-semibold">Last sync</h2>
         <ReportTable device={d} />
       </section>
     </>

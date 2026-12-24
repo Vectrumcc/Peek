@@ -8,7 +8,6 @@ import { EmptyState } from '@/components/empty-state'
 import { ItemAssignments } from '@/components/item-assignments'
 import { PageHeader } from '@/components/page-header'
 import { StatusDot } from '@/components/status-dot'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
@@ -116,18 +115,14 @@ function Detail({ server }: { server: McpServer }) {
 
   const tools = tested ?? server.tools
   const { devices, clients } = server.usedBy
-  const status = !server.enabled ? <StatusDot status="idle" label="Disabled" /> : !remote ? <StatusDot status="idle" label="Runs on devices" /> : server.status === 'ok' ? <StatusDot status="ok" label="Connected" /> : server.status === 'needs_reauth' ? <StatusDot status="warn" label="Sign-in needed" /> : server.status === 'error' ? <StatusDot status="error" label="Error" /> : <StatusDot status="idle" label="Not tested yet" />
+  // The hub only sees servers it runs itself, and an OAuth server only after signing in (the card above says so).
+  const showStatus = remote ? server.auth !== 'oauth' || server.oauth?.status === 'connected' : false
+  const status = !server.enabled ? <StatusDot status="idle" label="Disabled" /> : server.status === 'ok' ? <StatusDot status="ok" label="Connected" /> : server.status === 'needs_reauth' ? <StatusDot status="warn" label="Sign-in needed" /> : server.status === 'error' ? <StatusDot status="error" label="Error" /> : <StatusDot status="idle" label="Not tested yet" />
 
   return (
     <>
       <PageHeader
         title={server.name}
-        description={
-          <span className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="font-normal">{remote ? 'Remote (hub)' : 'Local (device)'}</Badge>
-            <Badge variant="outline" className="font-normal">{server.transport}</Badge>
-          </span>
-        }
         actions={
           <>
             <label className="flex items-center gap-2 text-sm">
@@ -148,19 +143,17 @@ function Detail({ server }: { server: McpServer }) {
 
       <ItemAssignments kind="mcp" id={server.id} name={server.name} />
 
-      <section className="mb-8 space-y-3">
+      {showStatus && <section className="mb-8 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold">Status and tools</h2>
+            <h2 className="text-sm font-semibold">Tools</h2>
             <div className="mt-1">{status}</div>
           </div>
-          {remote && (
-            <Button size="sm" variant="outline" disabled={test.isPending || !server.enabled} onClick={() => test.mutate()}>
-              <PlugZapIcon /> {test.isPending ? 'Testing...' : 'Test connection'}
-            </Button>
-          )}
+          <Button size="sm" variant="outline" disabled={test.isPending || !server.enabled} onClick={() => test.mutate()}>
+            <PlugZapIcon /> {test.isPending ? 'Testing...' : 'Test connection'}
+          </Button>
         </div>
-        {remote && server.status === 'error' && server.lastError && (
+        {server.status === 'error' && server.lastError && (
           <p className="rounded-md border border-destructive/30 bg-destructive/5 p-2.5 font-mono text-xs text-destructive">{server.lastError}</p>
         )}
         {server.toolsError && (
@@ -169,31 +162,11 @@ function Detail({ server }: { server: McpServer }) {
           </p>
         )}
         {tools.length > 0 ? (
-          remote ? (
-            <ToolsTable server={server} tools={tools} />
-          ) : (
-            <>
-              <div className="rounded-lg border">
-                <Table>
-                  <TableHeader><TableRow><TableHead>Tool</TableHead><TableHead>Description</TableHead></TableRow></TableHeader>
-                  <TableBody>
-                    {tools.map((t) => (
-                      <TableRow key={t.name}>
-                        <TableCell className="font-mono text-sm">{t.name}</TableCell>
-                        <TableCell className="whitespace-normal text-sm text-muted-foreground">{t.description}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </>
-          )
-        ) : remote ? (
-          <p className="text-sm text-muted-foreground">{test.isPending ? 'Connecting to list its tools...' : 'No tools known yet. Test the connection to list them.'}</p>
+          <ToolsTable server={server} tools={tools} />
         ) : (
-          <p className="text-sm text-muted-foreground">Local servers run on devices, so tools are discovered there and not by the hub.</p>
+          <p className="text-sm text-muted-foreground">{test.isPending ? 'Connecting to list its tools...' : 'No tools known yet. Test the connection to list them.'}</p>
         )}
-      </section>
+      </section>}
 
       <section className="max-w-xl space-y-3">
         <h2 className="text-sm font-semibold">Configuration</h2>

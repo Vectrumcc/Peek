@@ -5,8 +5,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
 import type { ClientSnippets, SnippetKey } from '@/lib/types'
 
-const TABS: { key: SnippetKey; label: string; hint: string }[] = [
-  { key: 'claude-code', label: 'Claude Code', hint: 'Run in a terminal.' },
+const TABS: { key: SnippetKey; label: string; hint?: string }[] = [
+  { key: 'claude-code', label: 'Claude Code' },
   { key: 'codex', label: 'Codex', hint: 'Add to ~/.codex/config.toml.' },
   { key: 'opencode', label: 'OpenCode', hint: 'Merge into opencode.json.' },
   { key: 'generic', label: 'Generic', hint: 'For any client that supports streamable HTTP with a bearer header.' },
@@ -31,7 +31,7 @@ export function SnippetTabs({ clientId, token }: { clientId: string; token?: str
       </TabsList>
       {TABS.map((t) => (
         <TabsContent key={t.key} value={t.key} className="space-y-2">
-          <p className="text-xs text-muted-foreground">{t.hint}</p>
+          {t.hint && <p className="text-xs text-muted-foreground">{t.hint}</p>}
           <CodeBlock code={token ? q.data.snippets[t.key].replaceAll('<TOKEN>', token) : q.data.snippets[t.key]} />
         </TabsContent>
       ))}

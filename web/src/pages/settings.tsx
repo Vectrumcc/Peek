@@ -97,7 +97,7 @@ export default function SettingsPage() {
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<Settings>('/api/settings') })
   return (
     <>
-      <PageHeader title="Settings" description="Hub address, git polling and your account password." />
+      <PageHeader title="Settings" />
       <div className="max-w-xl space-y-10">
         <section className="space-y-4">
           <h2 className="text-sm font-medium">Hub</h2>

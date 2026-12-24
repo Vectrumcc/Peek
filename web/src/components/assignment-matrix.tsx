@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { InfoIcon, PlugIcon, SearchIcon, ServerIcon, SparklesIcon } from 'lucide-react'
+import { InfoIcon, SearchIcon, ServerIcon } from 'lucide-react'
 import { Fragment, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/empty-state'
@@ -14,15 +14,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { api } from '@/lib/api'
 import { allOn, effectFor, isOn, toChange } from '@/lib/assign'
 import { harnessLabel } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import type { AssignmentBody, Effect, Harness, ItemKind, Matrix, MatrixCell, McpSummary, SkillVersion } from '@/lib/types'
 
 type Scope = 'device' | 'profile'
 
-const GROUPS: { kind: ItemKind; title: string; icon: typeof SparklesIcon }[] = [
-  { kind: 'skill', title: 'Skills', icon: SparklesIcon },
-  { kind: 'mcp', title: 'MCP servers', icon: ServerIcon },
-  { kind: 'aiproxy', title: 'AI proxy', icon: PlugIcon },
-]
+/** The AI proxy is a single row, so it comes first and needs no heading. */
+const GROUPS: { kind: ItemKind; title?: string }[] = [{ kind: 'aiproxy' }, { kind: 'skill', title: 'Skills' }, { kind: 'mcp', title: 'MCP servers' }]
 
 const AIPROXY_HINT =
   'Harnesses request their own model names (including background models). Each must exist as a model or alias under AI Proxy, or go to a provider with "Pass through unknown models" enabled.'
@@ -60,7 +58,7 @@ function mapCell(m: Matrix, body: { itemKind: ItemKind; itemId: string; harness:
 /**
  * Items x harnesses grid shared by device and profile pages.
  * A switch per cell, plus one for the whole row. A device with a profile gets an Inherit / On / Off select per cell
- * instead, with the effective state below it. Included skills can be pinned to a version on a device.
+ * instead, where Inherit says what it comes down to. Included skills can be pinned to a version on a device.
  */
 export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; scopeId: string; /** Device scope: the device's profile, if any. */ profileId?: string | null }) {
   const qc = useQueryClient()
@@ -183,18 +181,16 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
           </TableRow>
         </TableHeader>
         <TableBody>
-          {GROUPS.map(({ kind, title, icon: Icon }) => {
+          {GROUPS.map(({ kind, title }) => {
             const group = shown.filter((r) => r.itemKind === kind)
             if (q && group.length === 0) return null
             return (
               <Fragment key={kind}>
-                <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableCell colSpan={columns} className="py-1.5 text-xs font-medium text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Icon className="size-3.5" aria-hidden /> {title}
-                    </span>
-                  </TableCell>
-                </TableRow>
+                {title && (
+                  <TableRow className="bg-muted/40 hover:bg-muted/40">
+                    <TableCell colSpan={columns} className="py-1.5 text-xs font-medium text-muted-foreground">{title}</TableCell>
+                  </TableRow>
+                )}
                 {group.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={columns} className="text-sm text-muted-foreground">
@@ -215,11 +211,6 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
                             <TooltipContent className="max-w-xs">{AIPROXY_HINT}</TooltipContent>
                           </Tooltip>
                         )}
-                        {kind === 'mcp' && mcpById.has(r.itemId) && (
-                          <Badge variant="outline" className="font-normal">
-                            {mcpById.get(r.itemId)?.mode === 'remote' ? 'remote via hub' : 'local'}
-                          </Badge>
-                        )}
                         {kind === 'mcp' && mcpById.get(r.itemId)?.enabled === false && <Badge variant="secondary" className="font-normal">disabled</Badge>}
                       </div>
                     </TableCell>
@@ -239,7 +230,7 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
                       return (
                         <TableCell key={h}>
                           {cell && (
-                            <div className="flex flex-col items-start gap-1">
+                            <div className="flex items-center gap-2">
                               {switches ? (
                                 <Switch
                                   size="sm"
@@ -278,11 +269,6 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
 
 const EFFECT_LABEL: Record<Effect, string> = { inherit: 'Inherit', include: 'On', exclude: 'Off' }
 
-function effectiveText(c: MatrixCell): string {
-  if (c.effective) return c.source === 'profile' ? 'on via profile' : 'on'
-  return c.source === 'device' ? 'off' : 'off by default'
-}
-
 /** Cell of a device with a profile: follow it, or override it either way. */
 function EffectSelect({
   row,
@@ -297,25 +283,20 @@ function EffectSelect({
   disabled: boolean
   onChange: (effect: Effect) => void
 }) {
+  const label = (e: Effect) => (e === 'inherit' ? `Inherit (${cell.inherited ? 'on' : 'off'})` : EFFECT_LABEL[e])
   return (
-    <>
-      <Select value={cell.effect} disabled={disabled} onValueChange={(v) => onChange(v as Effect)}>
-        <SelectTrigger size="sm" className="w-24" aria-label={`${row.name} for ${harnessLabel(harness)}`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {(['inherit', 'include', 'exclude'] as Effect[]).map((e) => (
-            <SelectItem key={e} value={e}>
-              {EFFECT_LABEL[e]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className={`size-1.5 rounded-full ${cell.effective ? 'bg-success' : 'bg-subtle'}`} aria-hidden />
-        {effectiveText(cell)}
-      </span>
-    </>
+    <Select value={cell.effect} disabled={disabled} onValueChange={(v) => onChange(v as Effect)}>
+      <SelectTrigger size="sm" className={cn('w-32', !isOn(cell) && 'text-muted-foreground')} aria-label={`${row.name} for ${harnessLabel(harness)}`}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {(['inherit', 'include', 'exclude'] as Effect[]).map((e) => (
+          <SelectItem key={e} value={e}>
+            {label(e)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 
@@ -325,7 +306,7 @@ function PinSelect({ skillId, value, disabled, onChange }: { skillId: string; di
   const list = versions.data ?? []
   return (
     <Select value={value || 'latest'} disabled={disabled} onValueChange={(v) => onChange(v === 'latest' ? '' : v)}>
-      <SelectTrigger size="sm" className="w-24 font-mono text-xs" aria-label="Pinned version">
+      <SelectTrigger size="sm" className="gap-1 border-transparent bg-transparent px-1 font-mono text-xs text-muted-foreground shadow-none hover:text-foreground data-[size=sm]:h-5 dark:bg-transparent" aria-label="Pinned version">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

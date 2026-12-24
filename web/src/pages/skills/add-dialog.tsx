@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -132,7 +132,7 @@ function GitTab({ onDone }: { onDone: (created: Skill[]) => void }) {
         <div className="col-span-2 space-y-1.5">
           <Label htmlFor="git-token">Access token (private repos)</Label>
           <Input id="git-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="optional" className="font-mono" />
-          <p className="text-xs text-muted-foreground">Stored encrypted on the hub and used only to clone. It never appears in the repository URL.</p>
+          <p className="text-xs text-muted-foreground">Stored encrypted and used only to clone.</p>
         </div>
         <Button type="submit" variant="outline" className="col-span-2" disabled={!url.trim() || busy}>
           {scan.isPending ? 'Scanning...' : imp.isPending ? 'Importing...' : 'Scan'}
@@ -221,10 +221,9 @@ export function AddSkillDialog({ trigger }: { trigger: React.ReactNode }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent keepOpen className="sm:max-w-lg">
+      <DialogContent keepOpen aria-describedby={undefined} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add skill</DialogTitle>
-          <DialogDescription>Skills are folders with a SKILL.md that agents load on demand.</DialogDescription>
         </DialogHeader>
         <Tabs defaultValue="git">
           <TabsList className="w-full">

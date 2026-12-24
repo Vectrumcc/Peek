@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router'
 import { PageHeader } from '@/components/page-header'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import AccountsTab from './accounts'
-import KeysTab, { useHubUrl } from './keys'
+import KeysTab from './keys'
 import ModelsTab from './models'
 import ProviderKeysTab from './provider-keys'
 import { StatusBanner } from './status-banner'
@@ -14,13 +14,9 @@ export default function AiProxyPage() {
   const [params, setParams] = useSearchParams()
   const raw = params.get('tab') ?? 'accounts'
   const tab = (TABS as readonly string[]).includes(raw) ? raw : 'accounts'
-  const hub = useHubUrl()
   return (
     <>
-      <PageHeader
-        title="AI proxy"
-        description={`Sign in your Claude, ChatGPT/Codex and Antigravity accounts or add provider API keys. Devices reach them through ${hub}/v1 with their own key.`}
-      />
+      <PageHeader title="AI proxy" />
       <StatusBanner />
       <Tabs value={tab} onValueChange={(t) => setParams(t === 'accounts' ? {} : { tab: t }, { replace: true })}>
         <TabsList>

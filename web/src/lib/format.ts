@@ -29,15 +29,3 @@ export function formatCompact(n: number): string {
 }
 
 export const harnessLabel =(h: string) => HARNESS_LABELS[h] ?? h
-
-/** "in 3 h" / "expired 2 d ago" from unix milliseconds. */
-export function timeUntil(ms: number | null | undefined, now = Date.now()): string {
-  if (!ms) return 'no expiry'
-  if (ms <= now) return `expired ${timeAgo(ms, now)}`
-  const m = Math.round((ms - now) / 60_000)
-  if (m < 1) return 'in under a minute'
-  if (m < 60) return `in ${m} min`
-  const h = Math.round(m / 60)
-  if (h < 48) return `in ${h} h`
-  return `in ${Math.round(h / 24)} d`
-}

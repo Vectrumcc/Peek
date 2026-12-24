@@ -99,8 +99,7 @@ function ChannelAliases({ channel, all }: { channel: string; all: AiAliases }) {
           <PlusIcon /> Add alias
         </Button>
         <p className="text-xs text-muted-foreground">
-          Clients send the alias and the proxy forwards the upstream model. With "Keep original name too" the upstream name keeps working as well;
-          without it the alias replaces the name, and clients asking for the original name get "unknown model". Rows without both fields are dropped.
+          Without "Keep original name too", tools asking for the original name get "unknown model".
         </p>
       </div>
       <Button type="submit" size="sm" disabled={!dirty || save.isPending}>{save.isPending ? 'Saving...' : 'Save aliases'}</Button>
@@ -124,11 +123,11 @@ function Aliases() {
   return (
     <section className="space-y-3">
       <h3 className="text-sm font-medium">Aliases</h3>
-      <p className="text-xs text-muted-foreground">Aliases are set per channel (provider). Add a channel name such as claude or codex to start one.</p>
+      <p className="text-xs text-muted-foreground">Other names tools can use for a model, set per provider.</p>
       {channels.map((c) => <ChannelAliases key={`${c}:${JSON.stringify(aliases.data[c])}`} channel={c} all={aliases.data} />)}
       <form onSubmit={addChannel} className="flex items-center gap-2">
-        <Input aria-label="Channel name" className="h-8 w-48 font-mono text-xs" placeholder="channel, e.g. claude" value={channel} onChange={(e) => setChannel(e.target.value)} />
-        <Button type="submit" size="sm" variant="outline" disabled={!channel.trim()}>Add channel</Button>
+        <Input aria-label="Provider" className="h-8 w-48 font-mono text-xs" placeholder="claude" value={channel} onChange={(e) => setChannel(e.target.value)} />
+        <Button type="submit" size="sm" variant="outline" disabled={!channel.trim()}>Add provider</Button>
       </form>
     </section>
   )
@@ -150,7 +149,7 @@ export default function ModelsTab() {
   return (
     <div className="space-y-6">
       <section className="space-y-3">
-        <p className="text-xs text-muted-foreground">Prices are USD per 1M tokens and drive the cost shown in Usage. Models without a price are left out of the cost; enter 0 for a free one.</p>
+        <p className="text-xs text-muted-foreground">Prices are used for the cost shown under Usage. Enter 0 for a free model.</p>
         {models.isPending ? (
           <Skeleton className="h-40 w-full" />
         ) : models.isError ? (
@@ -163,7 +162,6 @@ export default function ModelsTab() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Model</TableHead>
-                  <TableHead>Owner</TableHead>
                   <TableHead>Input $/1M</TableHead>
                   <TableHead>Output $/1M</TableHead>
                 </TableRow>
@@ -174,7 +172,6 @@ export default function ModelsTab() {
                   return (
                     <TableRow key={m.id}>
                       <TableCell className="max-w-72 truncate font-mono text-xs" title={m.id}>{m.id}</TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{m.ownedBy}</TableCell>
                       <TableCell><PriceInput value={p?.input ?? null} label={`Input price for ${m.id}`} onSave={(n) => savePrice.mutate({ model: m.id, input: n, output: p?.output ?? 0 })} /></TableCell>
                       <TableCell><PriceInput value={p?.output ?? null} label={`Output price for ${m.id}`} onSave={(n) => savePrice.mutate({ model: m.id, input: p?.input ?? 0, output: n })} /></TableCell>
                     </TableRow>

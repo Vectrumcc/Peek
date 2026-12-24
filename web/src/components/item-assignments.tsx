@@ -35,10 +35,7 @@ export function ItemAssignments({ kind, id, name }: { kind: 'skill' | 'mcp'; id:
 
   return (
     <section className="mb-8 space-y-3">
-      <div>
-        <h2 className="text-sm font-semibold">Assigned to</h2>
-        <p className="text-xs text-muted-foreground">Changes reach connected devices right away. A profile applies to every device that uses it.</p>
-      </div>
+      <h2 className="text-sm font-semibold">Assigned to</h2>
       {targets.isPending ? (
         <Skeleton className="h-24 w-full" />
       ) : targets.isError ? (

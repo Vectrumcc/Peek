@@ -19,8 +19,7 @@ export default function LoginPage() {
 
   return (
     <>
-      <h1 className="mb-1 text-xl font-semibold tracking-tight">Log in</h1>
-      <p className="mb-5 text-sm text-muted-foreground">Sign in to manage your devices, skills and MCP servers.</p>
+      <h1 className="mb-5 text-xl font-semibold tracking-tight">Log in</h1>
       <CredentialsForm
         submitLabel="Log in"
         onSubmit={async (username, password) => {

@@ -14,7 +14,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
-import { timeUntil } from '@/lib/format'
 import type { AiAccount, AiLoginStart, AiLoginStatus, LoginProvider } from '@/lib/types'
 import { statusKey } from './status-banner'
 
@@ -178,8 +177,7 @@ function LoginDialog({ provider, onClose }: { provider: LoginProvider; onClose: 
 
 function StatusBadge({ a }: { a: AiAccount }) {
   if (a.needsSignIn) return <Badge variant="destructive">Sign-in needed</Badge>
-  if (a.disabled) return <Badge variant="secondary">Disabled</Badge>
-  return <Badge variant="outline" className="font-normal">{a.status || 'active'}</Badge>
+  return <span className="text-sm text-muted-foreground">{a.disabled ? 'Disabled' : a.status || 'active'}</span>
 }
 
 export default function AccountsTab() {
@@ -240,7 +238,6 @@ export default function AccountsTab() {
                   <TableHead>Provider</TableHead>
                   <TableHead>Account</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Expires</TableHead>
                   <TableHead>Enabled</TableHead>
                   <TableHead className="w-24" />
                 </TableRow>
@@ -253,7 +250,6 @@ export default function AccountsTab() {
                       <TableCell className="font-medium">{providerLabel(a.provider)}</TableCell>
                       <TableCell className="max-w-64 truncate text-sm" title={name}>{name}</TableCell>
                       <TableCell><StatusBadge a={a} /></TableCell>
-                      <TableCell className="text-sm text-muted-foreground">{timeUntil(a.expiresAt)}</TableCell>
                       <TableCell><Switch checked={!a.disabled} onCheckedChange={() => toggle.mutate(a)} aria-label={`Enable ${name}`} /></TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">

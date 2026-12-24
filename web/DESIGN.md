@@ -33,13 +33,20 @@ colours (`text-success`, `bg-warning`, ...) mean state, nothing else. Tailwind u
 
 ## Components (src/components)
 
-- `PageHeader` - every page starts with it: title, one-line description, optional right-aligned actions.
+- `PageHeader` - every page starts with it: title, optional right-aligned actions, and a description only when it says
+  something the title doesn't.
 - `EmptyState` - dashed border box: icon, what is missing, one sentence, one action. Placeholder pages use title "Coming soon".
 - `CodeBlock` (multi-line) / `CopyField` (single value) - monospace with a copy button (works without a secure context).
   Use for install commands, tokens, config snippets. Show secrets once with a `CopyField`.
 - `StatusDot` - 8px dot (`ok|warn|error|idle`) plus a text label; colour is never the only signal.
 - `ConfirmDialog` - wraps shadcn AlertDialog; destructive actions only (delete, revoke, rotate). The trigger is passed in.
 - Toasts via `sonner` (`toast.success('Saved')`); reuse the action verb from the button. Errors state what failed.
+
+## Leave out
+
+- Count tiles, charts without axes, and anything already said elsewhere on the page.
+- Pills around plain words (`Badge` is for a state that stands out), decorative icons, cards inside cards, blurred overlays.
+- Hashes, byte sizes, raw keys and rows that say nothing happened.
 
 ## Conventions
 
