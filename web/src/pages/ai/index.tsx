@@ -19,15 +19,15 @@ export default function AiProxyPage() {
     <>
       <PageHeader
         title="AI proxy"
-        description={`Sign in your Claude, ChatGPT/Codex and Antigravity accounts or add API keys. Devices reach them through ${hub}/v1 with their own key.`}
+        description={`Sign in your Claude, ChatGPT/Codex and Antigravity accounts or add provider API keys. Devices reach them through ${hub}/v1 with their own key.`}
       />
       <StatusBanner />
       <Tabs value={tab} onValueChange={(t) => setParams(t === 'accounts' ? {} : { tab: t }, { replace: true })}>
         <TabsList>
           <TabsTrigger value="accounts">Accounts</TabsTrigger>
-          <TabsTrigger value="api-keys">API keys</TabsTrigger>
+          <TabsTrigger value="api-keys">Provider keys</TabsTrigger>
           <TabsTrigger value="models">Models</TabsTrigger>
-          <TabsTrigger value="keys">Keys</TabsTrigger>
+          <TabsTrigger value="keys">Peek keys</TabsTrigger>
           <TabsTrigger value="usage">Usage</TabsTrigger>
         </TabsList>
         <TabsContent value="accounts" className="mt-4"><AccountsTab /></TabsContent>

@@ -47,7 +47,7 @@ function CreateDialog({ open, setOpen }: { open: boolean; setOpen: (o: boolean) 
         showCloseButton={!created}
         // The token is shown once: only the explicit Done button may dismiss it.
         onEscapeKeyDown={(e) => created && e.preventDefault()}
-        onInteractOutside={(e) => created && e.preventDefault()}
+        keepOpen
       >
         {created ? (
           <>

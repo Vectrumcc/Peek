@@ -256,3 +256,35 @@ func TestInlineCreateAcceptsLargeJSON(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"name": "big-one", "files": map[string]string{"data.txt": big}})
 	e.json("POST", "/api/skills", string(b), 201)
 }
+
+func TestViewAndRestoreVersion(t *testing.T) {
+	e := newEnv(t)
+	sk := e.json("POST", "/api/skills", `{"name":"pdf","description":"d","files":{"SKILL.md":"---\nname: pdf\ndescription: d\n---\none\n","old.txt":"gone later"}}`, 201)
+	base, v1 := "/api/skills/"+sk["id"].(string), sk["currentHash"].(string)
+	v2 := e.json("PUT", base+"/files", `{"files":{"SKILL.md":"---\nname: pdf\ndescription: d\n---\ntwo\n","old.txt":null}}`, 200)["currentHash"].(string)
+	if v1 == v2 {
+		t.Fatal("no new version")
+	}
+
+	if f := e.json("GET", base+"/file?path=old.txt&version="+v1, "", 200); f["content"] != "gone later" {
+		t.Errorf("old file: %v", f)
+	}
+	e.json("GET", base+"/file?path=old.txt", "", 404)
+	if _, b := e.do("GET", base+"/files?version="+v1, "", "", true); !strings.Contains(b, "old.txt") {
+		t.Errorf("old file list: %s", b)
+	}
+	e.json("GET", base+"/files?version=nope", "", 404)
+
+	if r := e.json("POST", base+"/restore", `{"hash":"`+v1+`"}`, 200); r["currentHash"] != v1 {
+		t.Errorf("restored %v, want %s", r["currentHash"], v1)
+	}
+	e.json("GET", base+"/file?path=old.txt", "", 200)
+	e.json("POST", base+"/restore", `{"hash":"nope"}`, 404)
+	e.json("POST", base+"/restore", `{}`, 400)
+
+	// Git skills follow their repository.
+	if _, err := e.s.DB.SQL.Exec(`UPDATE skills SET source_type='git'`); err != nil {
+		t.Fatal(err)
+	}
+	e.json("POST", base+"/restore", `{"hash":"`+v2+`"}`, 409)
+}

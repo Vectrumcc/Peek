@@ -11,6 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import { formatUsd, timeAgo } from '@/lib/format'
 import type { Dashboard } from '@/lib/types'
+import { conflictLabel } from '@/pages/devices/list'
 
 function Tile({ label, value, hint, to }: { label: string; value: ReactNode; hint?: string; to: string }) {
   return (
@@ -34,7 +35,7 @@ function Step({ n, done, children }: { n: number; done?: boolean; children: Reac
 }
 
 function Checklist({ d }: { d: Dashboard }) {
-  const { mcp, skill, device } = d.checklist
+  const { mcp, skill, device, assigned } = d.checklist
   const link = 'font-medium underline-offset-4 hover:underline'
   return (
     <section className="space-y-4 rounded-lg border p-4">
@@ -50,7 +51,7 @@ function Checklist({ d }: { d: Dashboard }) {
           {!device && <CodeBlock code={d.installCommand} className="mt-2" />}
         </Step>
         <Step n={4} done={device}><Link to="/devices" className={link}>Approve the device</Link> with the code the CLI shows</Step>
-        <Step n={5}>Assign skills and MCP servers on the device page, then the CLI syncs them</Step>
+        <Step n={5} done={assigned}><Link to="/devices" className={link}>Choose what the device gets</Link> on its page, then the CLI syncs it</Step>
       </ol>
     </section>
   )
@@ -61,7 +62,7 @@ export default function DashboardPage() {
   if (q.isPending) return <><PageHeader title="Dashboard" /><Skeleton className="h-96 w-full" /></>
   if (q.isError) return <><PageHeader title="Dashboard" /><EmptyState title="Couldn't load dashboard" description={q.error.message} /></>
   const d = q.data
-  const setupDone = d.checklist.mcp && d.checklist.skill && d.checklist.device
+  const setupDone = d.checklist.mcp && d.checklist.skill && d.checklist.device && d.checklist.assigned
   const week = fillDays(d.usage7d, 7)
   const requests = week.reduce((s, p) => s + p.requests, 0)
   const cost = week.reduce((s, p) => s + p.cost, 0)
@@ -120,7 +121,7 @@ export default function DashboardPage() {
                   <li key={s.deviceId} className="flex items-center justify-between gap-3 py-2 text-sm">
                     <Link to={`/devices/${s.deviceId}`} className="truncate font-medium hover:underline">{s.name}</Link>
                     <span className="flex shrink-0 items-center gap-3">
-                      <StatusDot status={s.ok ? 'ok' : 'error'} label={s.ok ? 'OK' : 'Failed'} />
+                      {s.ok && s.conflicts > 0 ? <StatusDot status="warn" label={conflictLabel(s.conflicts)} /> : <StatusDot status={s.ok ? 'ok' : 'error'} label={s.ok ? 'OK' : 'Failed'} />}
                       <span className="w-20 text-right text-muted-foreground">{timeAgo(s.lastSyncAt)}</span>
                     </span>
                   </li>

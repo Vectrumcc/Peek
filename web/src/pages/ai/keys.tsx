@@ -123,7 +123,7 @@ export default function KeysTab() {
     <div className="space-y-4">
       {/* Outside the list/empty conditional so the one-time key survives the list refetch. */}
       <CreateDialog open={creating} setOpen={setCreating} />
-      <p className="text-sm text-muted-foreground">Devices get their own key automatically when 'AI proxy' is enabled for a harness on the device page.</p>
+      <p className="text-sm text-muted-foreground">Peek keys let your devices and tools use this proxy. Devices get their own key automatically when 'AI proxy' is enabled for a harness on the device page.</p>
       {keys.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : keys.isError ? (

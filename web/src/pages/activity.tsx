@@ -16,10 +16,14 @@ const PAGE = 50
 const KINDS = ['device', 'sync', 'skill', 'mcp', 'mcp-call', 'client', 'ai', 'auth']
 const ALL = 'all'
 
+/** Internal IDs and what the message already says. */
+const HIDDEN_META = /Id$|^(scope|harness|itemKind|effect)$/
+
 /** Compact "key=value" rendering of a meta object; nested values are JSON. */
 function metaText(meta: ActivityEntry['meta']): string {
   if (!meta || typeof meta !== 'object') return ''
   return Object.entries(meta)
+    .filter(([k]) => !HIDDEN_META.test(k))
     .map(([k, v]) => `${k}=${typeof v === 'string' ? v : JSON.stringify(v)}`)
     .join(' ')
 }

@@ -370,3 +370,56 @@ func TestSecretsTightenExistingConfigMode(t *testing.T) {
 		}
 	}
 }
+
+// An entry the user already has is taken over only when it is identical and
+// uses nothing we would drop on a later rewrite.
+func TestAdoptIdenticalEntries(t *testing.T) {
+	want := protocol.MCPEntry{Name: "files", Type: "stdio", Command: "npx", Args: []string{"-y", "files"}, Env: map[string]string{"A": "1"}}
+	const claudeCfg, codexCfg, openCfg = ".claude.json", ".codex/config.toml", ".config/opencode/opencode.json"
+	for _, tc := range []struct {
+		name, file, body string
+		adopt            bool
+	}{
+		{"claude", claudeCfg, `{"mcpServers":{"files":{"command":"npx","args":["-y","files"],"env":{"A":"1"}}}}`, true},
+		{"claude different", claudeCfg, `{"mcpServers":{"files":{"command":"npx","args":["-y","other"],"env":{"A":"1"}}}}`, false},
+		{"claude extra field", claudeCfg, `{"mcpServers":{"files":{"command":"npx","args":["-y","files"],"env":{"A":"1"},"timeout":5}}}`, false},
+		{"opencode", openCfg, `{"mcp":{"servers":{"files":{"type":"local","command":["npx","-y","files"],"environment":{"A":"1"},"enabled":true}}}}`, true},
+		{"opencode disabled", openCfg, `{"mcp":{"servers":{"files":{"type":"local","command":["npx","-y","files"],"environment":{"A":"1"},"enabled":false}}}}`, false},
+		{"codex", codexCfg, "[mcp_servers.files]\ncommand = \"npx\"\nargs = [\n  \"-y\",\n  \"files\",\n]\n[mcp_servers.files.env]\nA = \"1\"\n", true},
+		{"codex quoted key", codexCfg, "[mcp_servers.\"files\"]\ncommand = \"npx\"\nargs = [\"-y\", \"files\"]\nenv = { A = \"1\" }\n", true},
+		{"codex inline table", codexCfg, "mcp_servers = { files = { command = \"npx\", args = [\"-y\", \"files\"], env = { A = \"1\" } } }\n", false},
+		{"codex extra field", codexCfg, "[mcp_servers.files]\ncommand = \"npx\"\nargs = [\"-y\", \"files\"]\nstartup_timeout_sec = 5\nenv = { A = \"1\" }\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := newTestEnv(t)
+			path := filepath.Join(te.Home, tc.file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a := map[string]func(Env) Adapter{claudeCfg: NewClaude, codexCfg: NewCodex, openCfg: NewOpenCode}[tc.file](te.Env)
+			p, err := a.PlanMCP([]protocol.MCPEntry{want}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(p.Adopt) == 1; got != tc.adopt || len(p.Upsert) != 0 || (len(p.Conflicts) == 1) == tc.adopt {
+				t.Fatalf("plan %+v", p)
+			}
+			if _, err := a.ApplyMCP([]protocol.MCPEntry{want}, nil); (err == nil) != tc.adopt {
+				t.Fatalf("apply: %v", err)
+			}
+			cur, err := a.ListMCP()
+			if err != nil || len(cur) != 1 {
+				t.Fatalf("after: %v %v", cur, err)
+			}
+			if !tc.adopt && string(readFile(t, path)) != tc.body {
+				t.Error("conflicting config modified")
+			}
+			if len(te.runner.calls) != 0 {
+				t.Errorf("unexpected exec: %v", te.runner.calls)
+			}
+		})
+	}
+}

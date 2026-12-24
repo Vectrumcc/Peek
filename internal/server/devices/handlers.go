@@ -177,7 +177,10 @@ func MountSession(r chi.Router, d *deps.Deps) {
 			fail(w, err)
 			return
 		}
+		// Without a live stream the notification goes nowhere; the device
+		// syncs when it connects again.
+		connected := d.Events.Online(id)
 		d.Events.Notify(id)
-		w.WriteHeader(http.StatusAccepted)
+		httpx.JSON(w, http.StatusAccepted, map[string]bool{"connected": connected})
 	})
 }

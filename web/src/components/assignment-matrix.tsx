@@ -1,16 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { InfoIcon, PlugIcon, ServerIcon, SparklesIcon } from 'lucide-react'
+import { InfoIcon, PlugIcon, SearchIcon, ServerIcon, SparklesIcon } from 'lucide-react'
 import { Fragment, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/empty-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
+import { allOn, effectFor, isOn, toChange } from '@/lib/assign'
 import { harnessLabel } from '@/lib/format'
 import type { AssignmentBody, Effect, Harness, ItemKind, Matrix, MatrixCell, McpSummary, SkillVersion } from '@/lib/types'
 
@@ -25,6 +27,9 @@ const GROUPS: { kind: ItemKind; title: string; icon: typeof SparklesIcon }[] = [
 const AIPROXY_HINT =
   'Harnesses request their own model names (including background models). Each must exist as a model or alias under AI Proxy, or go to a provider with "Pass through unknown models" enabled.'
 
+/** Rows from which the filter box is worth its space. */
+const FILTER_FROM = 8
+
 export const matrixKey = (scope: Scope, id: string) => ['matrix', scope, id] as const
 
 const cellKey = (itemKind: ItemKind, itemId: string, harness: Harness) => `${itemKind}:${itemId}:${harness}`
@@ -33,14 +38,12 @@ const cellKey = (itemKind: ItemKind, itemId: string, harness: Harness) => `${ite
  * Predicts the cell after a write, for the optimistic update; the server response replaces it. Mirrors
  * assign.Effective: include/exclude are the device's own, inherit falls back to the profile's value, else off.
  */
-function optimisticCell(body: AssignmentBody, scope: Scope, profileCell?: MatrixCell): MatrixCell {
+function optimisticCell(body: AssignmentBody, scope: Scope, inherited?: boolean): MatrixCell {
   if (body.effect === 'include') {
-    return { effective: true, source: scope, effect: 'include', pinHash: body.pinHash || undefined }
+    return { effective: true, source: scope, effect: 'include', pinHash: body.pinHash || undefined, inherited }
   }
-  if (body.effect === 'exclude') return { effective: false, source: 'device', effect: 'exclude' }
-  if (scope === 'profile') return { effective: false, source: 'none', effect: 'inherit' }
-  const profileOn = profileCell?.effect === 'include'
-  return profileOn ? { effective: true, source: 'profile', effect: 'inherit' } : { effective: false, source: 'none', effect: 'inherit' }
+  if (body.effect === 'exclude') return { effective: false, source: 'device', effect: 'exclude', inherited }
+  return inherited ? { effective: true, source: 'profile', effect: 'inherit', inherited } : { effective: false, source: 'none', effect: 'inherit' }
 }
 
 function mapCell(m: Matrix, body: { itemKind: ItemKind; itemId: string; harness: Harness }, fn: (c: MatrixCell) => MatrixCell): Matrix {
@@ -56,22 +59,16 @@ function mapCell(m: Matrix, body: { itemKind: ItemKind; itemId: string; harness:
 
 /**
  * Items x harnesses grid shared by device and profile pages.
- * Profile scope: a switch per cell (include / inherit). Device scope: Inherit / On / Off select with the
- * effective state beside it, and a version pin for included skills.
+ * A switch per cell, plus one for the whole row. A device with a profile gets an Inherit / On / Off select per cell
+ * instead, with the effective state below it. Included skills can be pinned to a version on a device.
  */
-export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; scopeId: string; /** Device scope: the device's profile, used to predict what Inherit resolves to. */ profileId?: string | null }) {
+export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; scopeId: string; /** Device scope: the device's profile, if any. */ profileId?: string | null }) {
   const qc = useQueryClient()
   const base = scope === 'device' ? `/api/devices/${scopeId}` : `/api/profiles/${scopeId}`
   const key = matrixKey(scope, scopeId)
   const matrix = useQuery({ queryKey: key, queryFn: () => api.get<Matrix>(`${base}/matrix`) })
   const mcps = useQuery({ queryKey: ['mcp'], queryFn: () => api.get<McpSummary[]>('/api/mcp'), staleTime: 30_000 })
-
-  const profileMatrix = useQuery({
-    queryKey: matrixKey('profile', profileId ?? ''),
-    queryFn: () => api.get<Matrix>(`/api/profiles/${profileId}/matrix`),
-    enabled: scope === 'device' && !!profileId,
-    staleTime: 30_000,
-  })
+  const [filter, setFilter] = useState('')
 
   // Cells with a write in flight (disabled meanwhile) and the number of writes in flight overall. The matrix is
   // refetched only once the last one settles, so an early refetch can't overwrite another cell's optimistic state.
@@ -94,8 +91,7 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
       await qc.cancelQueries({ queryKey: key })
       const m = qc.getQueryData<Matrix>(key)
       const prevCell = m?.rows.find((r) => r.itemKind === body.itemKind && r.itemId === body.itemId)?.cells[body.harness]
-      const profileCell = profileMatrix.data?.rows.find((r) => r.itemKind === body.itemKind && r.itemId === body.itemId)?.cells[body.harness]
-      if (m && prevCell) qc.setQueryData<Matrix>(key, mapCell(m, body, () => optimisticCell(body, scope, profileCell)))
+      if (m && prevCell) qc.setQueryData<Matrix>(key, mapCell(m, body, () => optimisticCell(body, scope, prevCell.inherited)))
       return { prevCell }
     },
     onError: (e, body, ctx) => {
@@ -105,7 +101,10 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
     },
     onSettled: (_d, _e, body) => {
       mark(body, false)
-      if (--inflight.current === 0) qc.invalidateQueries({ queryKey: key })
+      if (--inflight.current > 0) return
+      qc.invalidateQueries({ queryKey: ['matrix'] })
+      // "Used on" counts and the same assignments seen from the item's page.
+      for (const k of ['targets', 'skills', 'skill', 'mcp', 'dashboard']) qc.invalidateQueries({ queryKey: [k] })
     },
   })
 
@@ -135,7 +134,12 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
     )
   }
 
-  const modeById = new Map((mcps.data ?? []).map((m) => [m.id, m.mode]))
+  const mcpById = new Map((mcps.data ?? []).map((m) => [m.id, m]))
+  const switches = scope === 'profile' || !profileId
+  const wholeRow = harnesses.length > 1
+  const columns = harnesses.length + (wholeRow ? 2 : 1)
+  const q = filter.trim().toLowerCase()
+  const shown = q ? rows.filter((r) => r.name.toLowerCase().includes(q)) : rows
   const set = (r: { itemKind: ItemKind; itemId: string }, harness: Harness, effect: Effect, pinHash?: string) =>
     mutation.mutate({ harness, itemKind: r.itemKind, itemId: r.itemId, effect, pinHash: pinHash || undefined })
 
@@ -149,11 +153,18 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
           </Button>
         </div>
       )}
+    {rows.length > FILTER_FROM && (
+      <div className="relative max-w-xs">
+        <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+        <Input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by name" aria-label="Filter items by name" className="h-8 pl-8" />
+      </div>
+    )}
     <div className="rounded-lg border">
       <Table>
         <TableHeader>
           <TableRow>
             <TableHead className="w-1/3">Item</TableHead>
+            {wholeRow && <TableHead className="w-16">All</TableHead>}
             {harnesses.map((h) => (
               <TableHead key={h}>
                 <span className="inline-flex items-center gap-1">
@@ -173,11 +184,12 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
         </TableHeader>
         <TableBody>
           {GROUPS.map(({ kind, title, icon: Icon }) => {
-            const group = rows.filter((r) => r.itemKind === kind)
+            const group = shown.filter((r) => r.itemKind === kind)
+            if (q && group.length === 0) return null
             return (
               <Fragment key={kind}>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableCell colSpan={harnesses.length + 1} className="py-1.5 text-xs font-medium text-muted-foreground">
+                  <TableCell colSpan={columns} className="py-1.5 text-xs font-medium text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5">
                       <Icon className="size-3.5" aria-hidden /> {title}
                     </span>
@@ -185,7 +197,7 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
                 </TableRow>
                 {group.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={harnesses.length + 1} className="text-sm text-muted-foreground">
+                    <TableCell colSpan={columns} className="text-sm text-muted-foreground">
                       {kind === 'skill' ? 'No skills yet.' : kind === 'mcp' ? 'No MCP servers yet.' : 'Not available.'}
                     </TableCell>
                   </TableRow>
@@ -203,29 +215,47 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
                             <TooltipContent className="max-w-xs">{AIPROXY_HINT}</TooltipContent>
                           </Tooltip>
                         )}
-                        {kind === 'mcp' && modeById.get(r.itemId) && (
+                        {kind === 'mcp' && mcpById.has(r.itemId) && (
                           <Badge variant="outline" className="font-normal">
-                            {modeById.get(r.itemId) === 'remote' ? 'remote via hub' : 'local'}
+                            {mcpById.get(r.itemId)?.mode === 'remote' ? 'remote via hub' : 'local'}
                           </Badge>
                         )}
+                        {kind === 'mcp' && mcpById.get(r.itemId)?.enabled === false && <Badge variant="secondary" className="font-normal">disabled</Badge>}
                       </div>
                     </TableCell>
+                    {wholeRow && (
+                      <TableCell>
+                        <Switch
+                          size="sm"
+                          checked={allOn(r.cells)}
+                          disabled={harnesses.some((h) => pending.has(cellKey(r.itemKind, r.itemId, h)))}
+                          onCheckedChange={(v) => toChange(r.cells, v).forEach(([h, c]) => set(r, h, effectFor(c, v)))}
+                          aria-label={`${r.name} for all harnesses`}
+                        />
+                      </TableCell>
+                    )}
                     {harnesses.map((h) => {
                       const cell = r.cells[h]
                       return (
                         <TableCell key={h}>
-                          {cell &&
-                            (scope === 'profile' ? (
-                              <Switch
-                                size="sm"
-                                checked={cell.effect === 'include'}
-                                disabled={pending.has(cellKey(r.itemKind, r.itemId, h))}
-                                onCheckedChange={(v) => set(r, h, v ? 'include' : 'inherit')}
-                                aria-label={`${r.name} for ${harnessLabel(h)}`}
-                              />
-                            ) : (
-                              <DeviceCell row={r} harness={h} cell={cell} disabled={pending.has(cellKey(r.itemKind, r.itemId, h))} onChange={(effect, pin) => set(r, h, effect, pin)} />
-                            ))}
+                          {cell && (
+                            <div className="flex flex-col items-start gap-1">
+                              {switches ? (
+                                <Switch
+                                  size="sm"
+                                  checked={isOn(cell)}
+                                  disabled={pending.has(cellKey(r.itemKind, r.itemId, h))}
+                                  onCheckedChange={(v) => set(r, h, effectFor(cell, v))}
+                                  aria-label={`${r.name} for ${harnessLabel(h)}`}
+                                />
+                              ) : (
+                                <EffectSelect row={r} harness={h} cell={cell} disabled={pending.has(cellKey(r.itemKind, r.itemId, h))} onChange={(effect) => set(r, h, effect)} />
+                              )}
+                              {scope === 'device' && r.itemKind === 'skill' && cell.effect === 'include' && (
+                                <PinSelect disabled={pending.has(cellKey(r.itemKind, r.itemId, h))} skillId={r.itemId} value={cell.pinHash ?? ''} onChange={(pin) => set(r, h, 'include', pin)} />
+                              )}
+                            </div>
+                          )}
                         </TableCell>
                       )
                     })}
@@ -234,6 +264,11 @@ export function AssignmentMatrix({ scope, scopeId, profileId }: { scope: Scope; 
               </Fragment>
             )
           })}
+          {shown.length === 0 && (
+            <TableRow>
+              <TableCell colSpan={columns} className="text-sm text-muted-foreground">Nothing matches "{filter.trim()}".</TableCell>
+            </TableRow>
+          )}
         </TableBody>
       </Table>
     </div>
@@ -248,7 +283,8 @@ function effectiveText(c: MatrixCell): string {
   return c.source === 'device' ? 'off' : 'off by default'
 }
 
-function DeviceCell({
+/** Cell of a device with a profile: follow it, or override it either way. */
+function EffectSelect({
   row,
   harness,
   cell,
@@ -259,10 +295,10 @@ function DeviceCell({
   harness: Harness
   cell: MatrixCell
   disabled: boolean
-  onChange: (effect: Effect, pinHash?: string) => void
+  onChange: (effect: Effect) => void
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <>
       <Select value={cell.effect} disabled={disabled} onValueChange={(v) => onChange(v as Effect)}>
         <SelectTrigger size="sm" className="w-24" aria-label={`${row.name} for ${harnessLabel(harness)}`}>
           <SelectValue />
@@ -279,10 +315,7 @@ function DeviceCell({
         <span className={`size-1.5 rounded-full ${cell.effective ? 'bg-success' : 'bg-subtle'}`} aria-hidden />
         {effectiveText(cell)}
       </span>
-      {row.itemKind === 'skill' && cell.effect === 'include' && (
-        <PinSelect disabled={disabled} skillId={row.itemId} value={cell.pinHash ?? ''} onChange={(pin) => onChange('include', pin)} />
-      )}
-    </div>
+    </>
   )
 }
 

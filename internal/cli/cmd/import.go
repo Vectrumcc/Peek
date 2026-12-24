@@ -92,5 +92,5 @@ func printImportResult(out io.Writer, r protocol.ImportResult) {
 	if len(r.Skipped) > 0 {
 		fmt.Fprintf(out, "Skipped (already in the hub or invalid): %s\n", strings.Join(r.Skipped, ", "))
 	}
-	fmt.Fprintln(out, "Assign them to devices in the hub UI.")
+	fmt.Fprintln(out, "Assign them to devices in the hub UI. Assigned back to this machine, Peek takes over the copies already here.")
 }

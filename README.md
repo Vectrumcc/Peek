@@ -27,15 +27,15 @@ Created in [T3 Code](https://t3.codes).
    ```
 6. **Approve the device** by opening the link the CLI prints (`<hub>/activate?code=…`; or open `<hub>/activate` and type the
    code), check the code and approve. The machine then shows up on the Devices page.
-7. **Assign per harness.** On the device page pick which skills and MCP servers each of
+7. **Assign per harness.** On the device page (or on the page of a skill or MCP server) pick what each of
    `claude-code`, `codex` and `opencode` gets. Profiles let you reuse an assignment set across devices;
    per-device overrides (include/exclude) win.
-8. **Repeat on your other machines.** Changes are pushed to connected CLIs immediately (SSE); the daemon also resyncs periodically.
+8. **Repeat on your other machines** with **Add device** on the Devices page. Changes are pushed to connected CLIs immediately (SSE); the daemon also resyncs periodically.
 9. **Done.** Edit something in the hub and every assigned machine follows.
 
 ## Features
 
-- **Skill hub**: store skills (upload, inline, git with refresh), versioned by content hash, assign per device and harness, pin a version.
+- **Skill hub**: store skills (upload, inline, git with refresh), versioned by content hash, view and restore older versions, assign per device and harness, pin a version.
 - **MCP gateway**: add an upstream server once, then either write it directly into each harness (local mode) or expose it
   through the hub at `/mcp` (gateway mode, tools named `<server>__<tool>`, per-tool disabling). Gateway access tokens can be
   issued for **manual clients** (Claude Desktop, Cursor, anything that speaks streamable HTTP): create a client on the MCP clients
@@ -61,12 +61,12 @@ after checking the `peek_key_` key, and reads usage from it. If the sidecar is d
 
 - **Accounts**: AI → Accounts → sign in with a provider. Open the shown link, sign in, then paste the URL you end up on back
   into the hub (the paste step); no ports need to be reachable from the browser.
-- **API keys**: AI → API keys holds provider API keys (also used for OpenAI-compatible endpoints) and the `peek_key_` keys that
-  machines use. Device keys are created at login; you can add manual keys for other clients (shown once).
+- **Provider keys**: AI → Provider keys holds provider API keys (also used for OpenAI-compatible endpoints).
+- **Peek keys**: AI → Peek keys holds the `peek_key_` keys that machines use. Device keys are created at login; you can add manual keys for other clients (shown once).
 - **Models and prices**: AI → Models lists what the sidecar serves and lets you set aliases; the price table drives cost in the usage view.
 - Any harness config stays unchanged: base URL `<hub>` (no `/v1`) plus the device key.
 
-**Upgrading from v1:** provider keys configured in v1 are not migrated; re-enter them under AI → API keys. The price table is kept,
+**Upgrading from v1:** provider keys configured in v1 are not migrated; re-enter them under AI → Provider keys. The price table is kept,
 and devices keep working without logging in again.
 
 ## What gets written where
@@ -80,9 +80,12 @@ and devices keep working without logging in again.
 Notes:
 
 - OpenCode also loads `~/.claude/skills`. If a skill is assigned to both `claude-code` and `opencode`, OpenCode's copy is skipped to avoid duplicates.
-- The CLI only manages what the hub assigned to it. Foreign skills and MCP entries are never modified or deleted; a name clash is reported as a conflict and skipped.
+- The CLI only manages what the hub assigned to it. Foreign skills and MCP entries are never modified or deleted.
+- If you assign something the machine already has and both are identical (for example after `peek import`), Peek takes the existing copy over:
+  hub changes reach it, and switching it off in the hub removes it from the machine. `peek logout` leaves it in place.
+  If they differ, yours stays, the item is reported as a conflict and the device shows a warning; remove or rename your copy to get the hub's version.
 - Before the first write to a config file the CLI saves `<file>.peek.bak`. `peek logout` removes the managed entries
-  and skills; it leaves the `*.peek.bak` backups untouched (restore one by hand if you want the exact old file back).
+  and skills, except those you had before Peek; it leaves the `*.peek.bak` backups untouched (restore one by hand if you want the exact old file back).
 - A config file that receives a token or MCP env/headers is tightened to mode 0600.
 - Claude Code needs the `claude` binary on `PATH` for MCP changes. The daemon's systemd unit records your shell's `PATH`
   (and `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` when set) at `peek login`; run `peek login`
@@ -131,7 +134,7 @@ GitHub Releases. To run a released image instead of building, set `PEEK_IMAGE=gh
 
 | Command | |
 |---|---|
-| `peek login --server URL [--name N] [--cacert FILE] [--no-daemon]` | Device-code login; installs the systemd user daemon unless `--no-daemon`. `peek --login` is an alias. Logging in again registers a new device; delete the old one in the UI. |
+| `peek login --server URL [--name N] [--cacert FILE] [--no-daemon]` | Device-code login; installs the systemd user daemon unless `--no-daemon`. `peek --login` is an alias. Logging in again to the same hub reconnects the existing device and keeps its assignments; after `peek logout` it registers a new one. It offers to keep syncing while you are logged out (`loginctl enable-linger`). |
 | `peek sync [--dry-run] [-v]` | Apply the hub's desired state now. |
 | `peek status` | Show login and last sync status. |
 | `peek import [--harness H] [--dry-run]` | Upload skills and MCP servers found on this machine to the hub. |

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -194,16 +195,25 @@ func (c *codex) ListMCP() (map[string]protocol.MCPEntry, error) {
 	for name, v := range f.foreignServers() {
 		// Lenient: unknown or mistyped fields are skipped, the entry kept.
 		t, _ := v.(map[string]any)
-		switch {
-		case looseString(t["url"]) != "":
-			out[name] = protocol.MCPEntry{Name: name, Type: "http", URL: looseString(t["url"]),
-				Headers: looseStringMap(t["http_headers"])}
-		case looseString(t["command"]) != "":
-			out[name] = protocol.MCPEntry{Name: name, Type: "stdio", Command: looseString(t["command"]),
-				Args: looseStrings(t["args"]), Env: looseStringMap(t["env"])}
+		if e, ok := codexEntry(name, t); ok {
+			out[name] = e
 		}
 	}
 	return out, nil
+}
+
+// codexEntry decodes a user's [mcp_servers.<name>] table leniently; ok is
+// false when it is neither an http nor a stdio server.
+func codexEntry(name string, t map[string]any) (e protocol.MCPEntry, ok bool) {
+	switch {
+	case looseString(t["url"]) != "":
+		return protocol.MCPEntry{Name: name, Type: "http", URL: looseString(t["url"]),
+			Headers: looseStringMap(t["http_headers"])}, true
+	case looseString(t["command"]) != "":
+		return protocol.MCPEntry{Name: name, Type: "stdio", Command: looseString(t["command"]),
+			Args: looseStrings(t["args"]), Env: looseStringMap(t["env"])}, true
+	}
+	return protocol.MCPEntry{}, false
 }
 
 func (c *codex) plan(entries []protocol.MCPEntry, owned []string) (*codexFile, mcpPlan, error) {
@@ -213,7 +223,81 @@ func (c *codex) plan(entries []protocol.MCPEntry, owned []string) (*codexFile, m
 	}
 	// Ownership is structural: whatever sits outside our block is foreign.
 	foreign := f.foreignServers()
-	return f, planMCP(f.mcp, entries, owned, func(n string) bool { _, ok := foreign[n]; return ok }), nil
+	exact := func(n string) (protocol.MCPEntry, bool) {
+		t, _ := foreign[n].(map[string]any)
+		if !onlyFields(t, map[string]any{"enabled": true}, "command", "args", "env", "url", "http_headers") {
+			return protocol.MCPEntry{}, false
+		}
+		if _, ok := cutCodexServer(f.user, n); !ok {
+			return protocol.MCPEntry{}, false
+		}
+		return codexEntry(n, t)
+	}
+	return f, planMCP(f.mcp, entries, owned, func(n string) bool { _, ok := foreign[n]; return ok }, exact), nil
+}
+
+// cutCodexServer removes the [mcp_servers.<name>] table and its subtables
+// from the user's part of config.toml, so the entry can move into our block.
+// Comments that follow the table are kept. ok is false when the entry is
+// written in a way we cannot cut out cleanly (inline table, dotted keys):
+// the result must parse to exactly the old content minus the entry.
+func cutCodexServer(user, name string) (rest string, ok bool) {
+	var out, tail strings.Builder
+	cutting := false
+	for _, line := range strings.SplitAfter(user, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if path := codexHeader(trimmed); path != nil {
+			cutting = len(path) >= 2 && path[0] == "mcp_servers" && path[1] == name
+			out.WriteString(tail.String())
+			tail.Reset()
+		} else if cutting && (trimmed == "" || strings.HasPrefix(trimmed, "#")) {
+			tail.WriteString(line) // belongs to what follows, unless more of our table comes
+			continue
+		} else if cutting {
+			tail.Reset()
+		}
+		if !cutting {
+			out.WriteString(line)
+		}
+	}
+	out.WriteString(tail.String())
+	rest = out.String()
+
+	var want, got map[string]any
+	if toml.Unmarshal([]byte(user), &want) != nil || toml.Unmarshal([]byte(rest), &got) != nil {
+		return "", false
+	}
+	servers, _ := want["mcp_servers"].(map[string]any)
+	if _, exists := servers[name]; !exists {
+		return "", false
+	}
+	delete(servers, name)
+	for _, m := range []map[string]any{want, got} {
+		if s, isMap := m["mcp_servers"].(map[string]any); isMap && len(s) == 0 {
+			delete(m, "mcp_servers")
+		}
+	}
+	return rest, maps.EqualFunc(want, got, func(a, b any) bool { return reflect.DeepEqual(a, b) })
+}
+
+// codexHeader returns the key path of a [table] header line, nil for any
+// other line.
+func codexHeader(line string) []string {
+	if !strings.HasPrefix(line, "[") || strings.HasPrefix(line, "[[") {
+		return nil
+	}
+	var m map[string]any
+	if toml.Unmarshal([]byte(line), &m) != nil {
+		return nil
+	}
+	var path []string
+	for len(m) == 1 {
+		for k, v := range m {
+			path = append(path, k)
+			m, _ = v.(map[string]any)
+		}
+	}
+	return path
 }
 
 func (c *codex) PlanMCP(entries []protocol.MCPEntry, owned []string) (MCPPlan, error) {
@@ -231,6 +315,14 @@ func (c *codex) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string,
 	for _, name := range p.remove {
 		delete(f.mcp, name)
 	}
+	for _, e := range p.adopt {
+		rest, ok := cutCodexServer(f.user, e.Name)
+		if !ok {
+			return nil, fmt.Errorf("%s: cannot take over mcp server %s", c.configFile(), e.Name)
+		}
+		f.user = rest
+		f.mcp[e.Name] = e
+	}
 	for _, e := range p.upsert {
 		if err := checkType(e); err != nil {
 			errs = append(errs, err)
@@ -239,7 +331,7 @@ func (c *codex) ApplyMCP(entries []protocol.MCPEntry, owned []string) ([]string,
 		f.mcp[e.Name] = e
 		written = append(written, e.Name)
 	}
-	if f.dirty || len(p.remove) > 0 || len(written) > 0 {
+	if f.dirty || len(p.remove) > 0 || len(p.adopt) > 0 || len(written) > 0 {
 		if err := c.write(f); err != nil {
 			return nil, err
 		}

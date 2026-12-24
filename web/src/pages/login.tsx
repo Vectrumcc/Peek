@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
 import { CredentialsForm } from '@/components/credentials-form'
+import { useTitle } from '@/hooks/use-title'
 import { api } from '@/lib/api'
 import { safeNext, useMe, useSetupStatus } from '@/lib/auth'
 
@@ -11,6 +12,7 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const setup = useSetupStatus()
   const me = useMe()
+  useTitle('Log in')
 
   if (setup.data?.needsSetup) return <Navigate to="/setup" replace />
   if (me.data) return <Navigate to={next} replace />

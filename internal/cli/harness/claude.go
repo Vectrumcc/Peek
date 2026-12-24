@@ -63,26 +63,28 @@ type claudeMCP struct {
 }
 
 func (c *claude) ListMCP() (map[string]protocol.MCPEntry, error) {
-	all, err := c.servers()
+	all, _, err := c.servers()
 	return known(all), err
 }
 
 // servers returns one entry per mcpServers key, decoded leniently; entries
 // it cannot make sense of keep an empty Type so they still count as taken.
-func (c *claude) servers() (map[string]protocol.MCPEntry, error) {
+// exact names the entries that use no field we do not model.
+func (c *claude) servers() (all map[string]protocol.MCPEntry, exact map[string]bool, err error) {
 	data, _, exists, err := readConfig(c.stateFile())
 	if err != nil || !exists {
-		return map[string]protocol.MCPEntry{}, err
+		return map[string]protocol.MCPEntry{}, nil, err
 	}
 	doc, err := parseJSONDoc(data)
 	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", c.stateFile(), err)
+		return nil, nil, fmt.Errorf("parse %s: %w", c.stateFile(), err)
 	}
 	var raw map[string]json.RawMessage
 	if _, err := doc.get([]string{"mcpServers"}, &raw); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", c.stateFile(), err)
+		return nil, nil, fmt.Errorf("parse %s: %w", c.stateFile(), err)
 	}
 	out := make(map[string]protocol.MCPEntry, len(raw))
+	exact = map[string]bool{}
 	for name, r := range raw {
 		m, _ := looseObject(r)
 		e := protocol.MCPEntry{
@@ -94,16 +96,17 @@ func (c *claude) servers() (map[string]protocol.MCPEntry, error) {
 			e.Type = "stdio" // Claude omits the type for stdio servers
 		}
 		out[name] = e
+		exact[name] = onlyFields(m, nil, "type", "command", "args", "env", "url", "headers")
 	}
-	return out, nil
+	return out, exact, nil
 }
 
 func (c *claude) plan(entries []protocol.MCPEntry, owned []string) (map[string]protocol.MCPEntry, mcpPlan, error) {
-	current, err := c.servers()
+	current, exact, err := c.servers()
 	if err != nil {
 		return nil, mcpPlan{}, err
 	}
-	return current, planMCP(current, entries, owned, ownedForeign(current, owned)), nil
+	return current, planMCP(current, entries, owned, ownedForeign(current, owned), exactIn(current, exact)), nil
 }
 
 func (c *claude) PlanMCP(entries []protocol.MCPEntry, owned []string) (MCPPlan, error) {

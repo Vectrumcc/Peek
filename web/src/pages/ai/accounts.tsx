@@ -128,7 +128,7 @@ function LoginDialog({ provider, onClose }: { provider: LoginProvider; onClose: 
 
   return (
     <Dialog open onOpenChange={(o) => !o && close()}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent keepOpen className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add {providerLabel(provider)} account</DialogTitle>
           <DialogDescription>Sign in with your account, then hand the result back to the hub.</DialogDescription>

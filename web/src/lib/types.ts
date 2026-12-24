@@ -33,6 +33,8 @@ export interface PendingDevice {
   harnesses: string[]
   expiresAt: number
   relinkDevice: { id: string; name: string } | null
+  /** The device this code connected; "" until the CLI has picked up the approval. */
+  deviceId: string
 }
 
 export interface ApproveRequest {
@@ -50,10 +52,11 @@ export interface Dashboard {
     clients: number
     aiAccounts: number
   }
-  recentSyncs: { deviceId: string; name: string; lastSyncAt: number; ok: boolean }[]
+  /** conflicts: items the device skipped because it has its own version. */
+  recentSyncs: { deviceId: string; name: string; lastSyncAt: number; ok: boolean; conflicts: number }[]
   syncErrors: { deviceId: string; name: string; lastSyncAt: number; message: string }[]
   usage7d: { day: string; requests: number; cost: number }[]
-  checklist: { mcp: boolean; skill: boolean; device: boolean }
+  checklist: { mcp: boolean; skill: boolean; device: boolean; assigned: boolean }
   installCommand: string
 }
 
@@ -61,7 +64,7 @@ export interface ItemResult {
   harness: Harness
   kind: 'skill' | 'mcp' | 'aiproxy'
   name: string
-  action: 'installed' | 'updated' | 'removed' | 'unchanged' | 'skipped' | 'conflict' | 'error'
+  action: 'installed' | 'updated' | 'adopted' | 'removed' | 'unchanged' | 'skipped' | 'conflict' | 'error'
   message: string
 }
 
@@ -97,6 +100,18 @@ export interface MatrixCell {
   source: 'profile' | 'device' | 'none'
   effect: Effect
   pinHash?: string
+  /** Device scope: the device's profile includes the item, so "inherit" means on. */
+  inherited?: boolean
+}
+
+/** GET /api/assignments/{kind}/{id}: a profile or device with the state of one item. */
+export interface AssignmentTarget {
+  scope: 'device' | 'profile'
+  id: string
+  name: string
+  /** Name of the device's profile, "" for none. */
+  profile: string
+  cells: Partial<Record<Harness, MatrixCell>>
 }
 
 export interface MatrixRow {
@@ -349,6 +364,13 @@ export interface AiModel {
   id: string
   ownedBy: string
   price: { input: number; output: number } | null
+}
+
+/** GET /api/ai/prices: only models with a price that was set. */
+export interface AiPrice {
+  model: string
+  input: number
+  output: number
 }
 
 export type AiAliases = Record<string, ModelAlias[]>

@@ -408,7 +408,7 @@ func TestConflictWithUnmanagedSkill(t *testing.T) {
 	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.ClaudeCode: {Skills: []protocol.SkillRef{ref}}})
 	rep := te.sync(t, h)
 	r := result(t, rep, protocol.ClaudeCode, "skill", "pdf")
-	if r.Action != "conflict" || r.Message != "exists and is not managed by peek" {
+	if r.Action != "conflict" || r.Message != msgConflict {
 		t.Errorf("%+v", r)
 	}
 	if !rep.OK || !h.lastReport().OK {
@@ -661,7 +661,7 @@ func TestMCPAndAIProxyOwnership(t *testing.T) {
 		protocol.OpenCode: {MCP: []protocol.MCPEntry{gateway, files}, AIProxy: proxy},
 	})
 	rep := te.sync(t, h)
-	if r := result(t, rep, protocol.OpenCode, "mcp", "peek"); r.Action != "conflict" || r.Message != "exists and is not managed by peek" {
+	if r := result(t, rep, protocol.OpenCode, "mcp", "peek"); r.Action != "conflict" || r.Message != msgConflict {
 		t.Errorf("%+v", r)
 	}
 	if r := result(t, rep, protocol.OpenCode, "mcp", "files"); r.Action != "installed" {
@@ -1123,5 +1123,104 @@ func TestAppliesStateFetchedUnderLockNotPreLockProbe(t *testing.T) {
 	cfg := readFile(t, filepath.Join(te.home, ".codex", "config.toml"))
 	if !strings.Contains(cfg, "new.example") || strings.Contains(cfg, "old.example") {
 		t.Errorf("stale state applied:\n%s", cfg)
+	}
+}
+
+func TestAdoptsIdenticalUserItems(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	ref := h.skill("pdf", pdfFiles)
+	dir := te.skillDir(protocol.Codex, "pdf")
+	for name, body := range pdfFiles {
+		p := filepath.Join(dir, name)
+		must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		mode := os.FileMode(0o644)
+		if strings.HasSuffix(name, ".sh") {
+			mode = 0o755
+		}
+		must(t, os.WriteFile(p, []byte(body), mode))
+	}
+	cfg := filepath.Join(te.home, ".codex", "config.toml")
+	user := "model = \"o3\"\n\n[mcp_servers.files]\ncommand = \"npx\"\nargs = [\"-y\", \"files\"]\n\n# my notes\n[tui]\ntheme = \"dark\"\n"
+	must(t, os.WriteFile(cfg, []byte(user), 0o644))
+	files := protocol.MCPEntry{Name: "files", Type: "stdio", Command: "npx", Args: []string{"-y", "files"}}
+	state := func(e protocol.MCPEntry, refs ...protocol.SkillRef) {
+		h.setState(map[protocol.Harness]protocol.HarnessState{protocol.Codex: {Skills: refs, MCP: []protocol.MCPEntry{e}}})
+	}
+	state(files, ref)
+
+	// A dry run announces it and writes nothing.
+	before := snapshot(t, te.home)
+	o := te.opts()
+	o.DryRun = true
+	rep, err := Run(context.Background(), h.client(), te.adapters, o)
+	must(t, err)
+	check := func(rep protocol.SyncReport, action string) {
+		t.Helper()
+		for _, kn := range [][2]string{{"skill", "pdf"}, {"mcp", "files"}} {
+			if r := result(t, rep, protocol.Codex, kn[0], kn[1]); r.Action != action {
+				t.Errorf("%v: %+v", kn, r)
+			}
+		}
+	}
+	check(rep, "adopted")
+	sameTree(t, before, snapshot(t, te.home))
+
+	check(te.sync(t, h), "adopted")
+	check(te.sync(t, h), "unchanged")
+	got := readFile(t, cfg)
+	if strings.Count(got, "[mcp_servers.files]") != 1 || !strings.Contains(got, "# my notes\n[tui]\ntheme = \"dark\"") || !strings.Contains(got, "model = \"o3\"") {
+		t.Fatalf("config.toml:\n%s", got)
+	}
+	if h.downloads != 0 {
+		t.Error("downloaded a skill that was already there")
+	}
+
+	// Hub changes now reach the machine.
+	files.Args = []string{"-y", "files@2"}
+	ref2 := h.skill("pdf", map[string]string{"SKILL.md": "v2"})
+	state(files, ref2)
+	check(te.sync(t, h), "updated")
+	if readFile(t, filepath.Join(dir, "SKILL.md")) != "v2" || !strings.Contains(readFile(t, cfg), "files@2") {
+		t.Error("update not applied")
+	}
+
+	// Logging out leaves what the user had before peek.
+	res, err := Uninstall(context.Background(), te.adapters, te.opts())
+	must(t, err)
+	check(protocol.SyncReport{Results: res}, "skipped")
+	if !exists(dir) || !strings.Contains(readFile(t, cfg), "[mcp_servers.files]") {
+		t.Error("logout removed the user's items")
+	}
+}
+
+func TestUnassignRemovesAdoptedItem(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	ref := h.skill("one", map[string]string{"SKILL.md": "x"})
+	dir := te.skillDir(protocol.Codex, "one")
+	must(t, os.MkdirAll(dir, 0o755))
+	must(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("x"), 0o644))
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.Codex: {Skills: []protocol.SkillRef{ref}}})
+	te.sync(t, h)
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.Codex: {}})
+	if r := result(t, te.sync(t, h), protocol.Codex, "skill", "one"); r.Action != "removed" || exists(dir) {
+		t.Errorf("%+v", r)
+	}
+	if m := loadManifest(t, te); len(m.Adopted) != 0 {
+		t.Errorf("still marked as adopted: %v", m.Adopted)
+	}
+}
+
+func TestSymlinkedSkillIsNotAdopted(t *testing.T) {
+	te, h := newEnv(t), newHub(t)
+	ref := h.skill("one", map[string]string{"SKILL.md": "x"})
+	real := filepath.Join(te.home, "dotfiles", "one")
+	must(t, os.MkdirAll(real, 0o755))
+	must(t, os.WriteFile(filepath.Join(real, "SKILL.md"), []byte("x"), 0o644))
+	link := te.skillDir(protocol.Codex, "one")
+	must(t, os.MkdirAll(filepath.Dir(link), 0o755))
+	must(t, os.Symlink(real, link))
+	h.setState(map[protocol.Harness]protocol.HarnessState{protocol.Codex: {Skills: []protocol.SkillRef{ref}}})
+	if r := result(t, te.sync(t, h), protocol.Codex, "skill", "one"); r.Action != "conflict" {
+		t.Errorf("%+v", r)
 	}
 }

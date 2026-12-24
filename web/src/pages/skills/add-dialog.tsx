@@ -221,7 +221,7 @@ export function AddSkillDialog({ trigger }: { trigger: React.ReactNode }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent keepOpen className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add skill</DialogTitle>
           <DialogDescription>Skills are folders with a SKILL.md that agents load on demand.</DialogDescription>

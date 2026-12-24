@@ -42,6 +42,7 @@ func Mount(r chi.Router, d *deps.Deps) *Service {
 	r.Get("/api/skills/{id}/file", h.file)
 	r.Put("/api/skills/{id}/files", h.putFiles)
 	r.Get("/api/skills/{id}/versions", h.versions)
+	r.Post("/api/skills/{id}/restore", h.restore)
 	return h.s
 }
 
@@ -49,6 +50,8 @@ func (h handler) fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		httpx.Error(w, 404, "not found")
+	case errors.Is(err, ErrNoVersion):
+		httpx.Error(w, 404, "this version does not exist")
 	case errors.Is(err, ErrExists):
 		httpx.Error(w, 409, "a skill with this name already exists")
 	case errors.Is(err, ErrReadOnly):
@@ -247,8 +250,45 @@ func (h handler) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (h handler) files(w http.ResponseWriter, r *http.Request) {
+// atVersion loads the skill, at the version named by ?version=<hash> if any.
+func (h handler) atVersion(r *http.Request) (*Skill, error) {
 	sk, err := h.s.Get(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		return nil, err
+	}
+	return h.s.At(r.Context(), sk, r.URL.Query().Get("version"))
+}
+
+// restore makes a stored version the current one again. Git skills follow
+// their repository, so they are pinned per device instead.
+func (h handler) restore(w http.ResponseWriter, r *http.Request) {
+	defer lockSkill(chi.URLParam(r, "id"))() // read-modify-write below must not interleave
+	sk, ok := h.editable(w, r)
+	if !ok {
+		return
+	}
+	var b struct {
+		Hash string `json:"hash"`
+	}
+	if err := httpx.Decode(r, &b); err != nil || b.Hash == "" {
+		httpx.Error(w, 400, "invalid request body")
+		return
+	}
+	old, err := h.s.At(r.Context(), sk, b.Hash)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	files, err := h.s.CurrentFiles(r.Context(), old)
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	h.save(w, r, sk, files)
+}
+
+func (h handler) files(w http.ResponseWriter, r *http.Request) {
+	sk, err := h.atVersion(r)
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -262,7 +302,7 @@ func (h handler) files(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) file(w http.ResponseWriter, r *http.Request) {
-	sk, err := h.s.Get(r.Context(), chi.URLParam(r, "id"))
+	sk, err := h.atVersion(r)
 	if err != nil {
 		h.fail(w, err)
 		return

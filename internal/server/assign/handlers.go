@@ -87,6 +87,7 @@ func Mount(r chi.Router, d *deps.Deps) {
 	r.Delete("/api/profiles/{id}", h.deleteProfile)
 	r.Get("/api/profiles/{id}/matrix", h.matrix(ScopeProfile))
 	r.Put("/api/profiles/{id}/assignments", h.putAssignment(ScopeProfile))
+	r.Get("/api/assignments/{kind}/{id}", h.targets)
 	r.Get("/api/devices/{id}/matrix", h.matrix(ScopeDevice))
 	r.Put("/api/devices/{id}/assignments", h.putAssignment(ScopeDevice))
 }
@@ -234,6 +235,22 @@ func (h handler) matrix(scope string) http.HandlerFunc {
 	}
 }
 
+// targets lists every profile and device with the state of one skill or MCP
+// server.
+func (h handler) targets(w http.ResponseWriter, req *http.Request) {
+	kind := chi.URLParam(req, "kind")
+	if kind != KindSkill && kind != KindMCP {
+		httpx.Error(w, 400, "invalid itemKind")
+		return
+	}
+	out, err := Targets(req.Context(), h.d.DB, kind, chi.URLParam(req, "id"))
+	if err != nil {
+		h.fail(w, err)
+		return
+	}
+	httpx.JSON(w, 200, out)
+}
+
 type assignmentBody struct {
 	Harness  string `json:"harness"`
 	ItemKind string `json:"itemKind"`
@@ -299,6 +316,47 @@ func (h handler) validate(ctx context.Context, scope string, b assignmentBody) (
 	return 0, ""
 }
 
+var harnessNames = map[string]string{
+	string(protocol.ClaudeCode): "Claude Code",
+	string(protocol.Codex):      "Codex",
+	string(protocol.OpenCode):   "OpenCode",
+}
+
+// describe is the activity message of an assignment change, such as
+// "turned on skill pdf for Codex".
+func (h handler) describe(ctx context.Context, scope, scopeID string, b assignmentBody) string {
+	item := "the AI proxy"
+	switch b.ItemKind {
+	case KindSkill, KindMCP:
+		table, label := "skills", "skill"
+		if b.ItemKind == KindMCP {
+			table, label = "mcp_servers", "MCP server"
+		}
+		name := b.ItemID
+		_ = h.d.DB.SQL.QueryRowContext(ctx, `SELECT name FROM `+table+` WHERE id=?`, b.ItemID).Scan(&name)
+		item = label + " " + name
+	}
+	verb := "turned on"
+	switch b.Effect {
+	case EffectExclude:
+		verb = "turned off"
+	case EffectInherit:
+		verb = "turned off"
+		if scope == ScopeDevice {
+			var profile string
+			_ = h.d.DB.SQL.QueryRowContext(ctx, `SELECT COALESCE(profile_id,'') FROM devices WHERE id=?`, scopeID).Scan(&profile)
+			if profile != "" {
+				return "now follows its profile for " + item + " (" + harnessNames[b.Harness] + ")"
+			}
+		}
+	}
+	msg := verb + " " + item + " for " + harnessNames[b.Harness]
+	if b.PinHash != "" {
+		msg += ", pinned to " + b.PinHash[:min(8, len(b.PinHash))]
+	}
+	return msg
+}
+
 func (h handler) putAssignment(scope string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
@@ -357,12 +415,7 @@ ON CONFLICT(scope_kind, scope_id, harness, item_kind, item_id) DO UPDATE SET eff
 			h.fail(w, err)
 			return
 		}
-		item := b.ItemKind
-		if b.ItemID != "" {
-			item += " " + b.ItemID
-		}
-		h.d.Activity.Add(ctx, activity.KindDevice, subject,
-			"Assignment "+b.Effect+": "+item+" ("+b.Harness+")",
+		h.d.Activity.Add(ctx, activity.KindDevice, subject, h.describe(ctx, scope, scopeID, b),
 			map[string]any{"scope": scope, "scopeId": scopeID, "harness": b.Harness, "itemKind": b.ItemKind, "itemId": b.ItemID, "effect": b.Effect})
 		for _, dev := range affected {
 			h.d.Events.Notify(dev)

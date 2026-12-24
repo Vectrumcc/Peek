@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -65,7 +66,11 @@ func runSync(ctx context.Context, out io.Writer, d Deps, cfg config.Config, dryR
 	}
 	printResults(out, rep.Results, verbose)
 	sum := summarize(rep.Results)
+	conflicts := syncer.Conflicts(rep.Results)
 	switch {
+	case err == nil && len(rep.Results) == 0:
+		fmt.Fprintln(out, "Nothing is assigned to this device yet. Choose what it gets:")
+		fmt.Fprintf(out, "  %s\n", deviceURL(cfg))
 	case dryRun && sum == "":
 		fmt.Fprintln(out, "Dry run: nothing to change.")
 	case dryRun:
@@ -75,6 +80,9 @@ func runSync(ctx context.Context, out io.Writer, d Deps, cfg config.Config, dryR
 	default:
 		fmt.Fprintf(out, "Synced: %s.\n", sum)
 	}
+	if conflicts > 0 {
+		fmt.Fprintf(out, "%s not applied: this machine has its own version of the items marked \"conflict\". Peek left them alone.\n", plural(conflicts, "item"))
+	}
 	if err != nil {
 		return err
 	}
@@ -82,6 +90,18 @@ func runSync(ctx context.Context, out io.Writer, d Deps, cfg config.Config, dryR
 		return errors.New("sync finished with errors")
 	}
 	return nil
+}
+
+// deviceURL is this device's page in the hub's UI.
+func deviceURL(cfg config.Config) string {
+	return strings.TrimRight(cfg.Server, "/") + "/devices/" + cfg.DeviceID
+}
+
+func plural(n int, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
 }
 
 // printResults prints a table of the results; unchanged rows only when
@@ -107,7 +127,7 @@ func printResults(out io.Writer, results []protocol.ItemResult, verbose bool) {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 var summaryOrder = []string{
-	syncer.ActionInstalled, syncer.ActionUpdated, syncer.ActionRemoved,
+	syncer.ActionInstalled, syncer.ActionUpdated, syncer.ActionAdopted, syncer.ActionRemoved,
 	syncer.ActionSkipped, syncer.ActionConflict, syncer.ActionError,
 }
 
@@ -120,7 +140,12 @@ func summarize(results []protocol.ItemResult) string {
 	}
 	var parts []string
 	for _, a := range summaryOrder {
-		if n := counts[a]; n > 0 {
+		n := counts[a]
+		switch {
+		case n == 0:
+		case a == syncer.ActionConflict || a == syncer.ActionError:
+			parts = append(parts, plural(n, a))
+		default:
 			parts = append(parts, fmt.Sprintf("%d %s", n, a))
 		}
 	}
@@ -163,7 +188,8 @@ func uninstallAll(out io.Writer, d Deps) func(context.Context, config.Config) er
 	}
 }
 
-// pending runs a dry-run sync for `peek status`.
+// pending runs a dry-run sync for `peek status`. Conflicts are listed apart:
+// they wait for the user, not for the next sync.
 func pending(ctx context.Context, d Deps, cfg config.Config) string {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -175,8 +201,13 @@ func pending(ctx context.Context, d Deps, cfg config.Config) string {
 	if err != nil {
 		return "unknown (" + err.Error() + ")"
 	}
-	if s := summarize(rep.Results); s != "" {
-		return s
+	todo := slices.DeleteFunc(slices.Clone(rep.Results), func(r protocol.ItemResult) bool { return r.Action == syncer.ActionConflict })
+	s := summarize(todo)
+	if s == "" {
+		s = "none"
 	}
-	return "none"
+	if n := syncer.Conflicts(rep.Results); n > 0 {
+		s += fmt.Sprintf("\nConflicts:  %d (run `peek sync` for details)", n)
+	}
+	return s
 }

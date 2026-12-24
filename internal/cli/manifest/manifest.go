@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/johannSo/Peek/internal/protocol"
 )
@@ -27,6 +28,10 @@ type Manifest struct {
 	MCP map[protocol.Harness][]string `json:"mcp"`
 	// AIProxy is true where we set the AI-proxy settings.
 	AIProxy map[protocol.Harness]bool `json:"aiProxy"`
+	// Adopted lists the managed items ("skill/<name>", "mcp/<name>") that
+	// were on this machine before peek took them over. Logging out leaves
+	// them in place.
+	Adopted map[protocol.Harness][]string `json:"adopted,omitempty"`
 	// BackedUp lists config files already copied to <file>.peek.bak.
 	BackedUp []string `json:"backedUp"`
 }
@@ -50,6 +55,23 @@ func (m *Manifest) init() {
 	}
 	if m.AIProxy == nil {
 		m.AIProxy = map[protocol.Harness]bool{}
+	}
+	if m.Adopted == nil {
+		m.Adopted = map[protocol.Harness][]string{}
+	}
+}
+
+// IsAdopted reports whether the user had the item before peek managed it.
+func (m *Manifest) IsAdopted(h protocol.Harness, kind, name string) bool {
+	return slices.Contains(m.Adopted[h], kind+"/"+name)
+}
+
+// SetAdopted records or clears an adopted item.
+func (m *Manifest) SetAdopted(h protocol.Harness, kind, name string, on bool) {
+	key := kind + "/" + name
+	m.Adopted[h] = slices.DeleteFunc(m.Adopted[h], func(s string) bool { return s == key })
+	if on {
+		m.Adopted[h] = append(m.Adopted[h], key)
 	}
 }
 
@@ -115,6 +137,11 @@ func (m *Manifest) prune() {
 	for h, n := range m.MCP {
 		if len(n) == 0 {
 			delete(m.MCP, h)
+		}
+	}
+	for h, n := range m.Adopted {
+		if len(n) == 0 {
+			delete(m.Adopted, h)
 		}
 	}
 	for h, on := range m.AIProxy {
