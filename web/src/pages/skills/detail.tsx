@@ -1,10 +1,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FilePlusIcon, FileTextIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
+import { FilePlusIcon, FileTextIcon, HistoryIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Link, useBlocker, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
+import { ItemAssignments } from '@/components/item-assignments'
 import { PageHeader } from '@/components/page-header'
 import { StatusDot } from '@/components/status-dot'
 import { Badge } from '@/components/ui/badge'
@@ -20,8 +21,12 @@ import { SOURCE_LABEL } from './list'
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1048576).toFixed(1)} MiB`)
 
+/** Asks for an older version; nothing for the current one. */
+const versionQuery = (sep: '?' | '&', old: string | null) => (old ? `${sep}version=${old}` : '')
+
 /** Fetch one file. 415 means binary; surfaced as `binary: true` rather than an error. */
-function useFile(id: string, path: string | null, hash: string) {
+function useFile(id: string, path: string | null, currentHash: string, old: string | null) {
+  const hash = old ?? currentHash
   return useQuery({
     queryKey: ['skill', id, 'file', path, hash],
     enabled: path != null,
@@ -29,7 +34,7 @@ function useFile(id: string, path: string | null, hash: string) {
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[3] === path ? prev : undefined),
     queryFn: async () => {
       try {
-        const r = await api.get<{ path: string; content: string }>(`/api/skills/${id}/file?path=${encodeURIComponent(path!)}`)
+        const r = await api.get<{ path: string; content: string }>(`/api/skills/${id}/file?path=${encodeURIComponent(path!)}${versionQuery('&', old)}`)
         return { binary: false, content: r.content }
       } catch (e) {
         if (e instanceof ApiError && e.status === 415) return { binary: true, content: '' }
@@ -39,15 +44,21 @@ function useFile(id: string, path: string | null, hash: string) {
   })
 }
 
-function Editor({ skill, files, readOnly, leaving }: { skill: Skill; files: SkillFileInfo[]; readOnly: boolean; leaving: RefObject<boolean> }) {
+function Editor({ skill, old, files, readOnly, leaving, unsaved }: { skill: Skill; /** The older version shown, null for the current one. */ old: string | null; files: SkillFileInfo[]; readOnly: boolean; leaving: RefObject<boolean>; /** Kept up to date with whether there are unsaved changes. */ unsaved: RefObject<boolean> }) {
   const qc = useQueryClient()
   const [path, setPath] = useState<string | null>(files.find((f) => f.path === 'SKILL.md')?.path ?? files[0]?.path ?? null)
   const [draft, setDraft] = useState<string | null>(null)
   const [newPath, setNewPath] = useState<string | null>(null)
-  const file = useFile(skill.id, path, skill.currentHash)
+  const file = useFile(skill.id, path, skill.currentHash, old)
   const original = file.data?.content ?? ''
   const dirty = draft !== null && draft !== original
   const text = draft ?? original
+  useEffect(() => {
+    unsaved.current = dirty
+    return () => {
+      unsaved.current = false
+    }
+  }, [dirty, unsaved])
 
   const blocker = useBlocker(() => dirty && !leaving.current)
   useEffect(() => {
@@ -206,11 +217,14 @@ function GitSource({ skill }: { skill: Skill }) {
   )
 }
 
-function Versions({ id, current }: { id: string; current: string }) {
+function Versions({ id, current, viewing, onView, readOnly }: { id: string; current: string; viewing: string | null; onView: (hash: string) => void; readOnly: boolean }) {
   const versions = useQuery({ queryKey: ['skill', id, 'versions'], queryFn: () => api.get<SkillVersion[]>(`/api/skills/${id}/versions`) })
   return (
     <section className="mt-8">
-      <h2 className="mb-2 text-sm font-medium">Versions</h2>
+      <h2 className="mb-1 text-sm font-medium">Versions</h2>
+      <p className="mb-2 text-xs text-muted-foreground">
+        {readOnly ? 'This skill follows its repository. To stay on an older version, pin it on the device page.' : 'Open an older version to look at it or restore it. Devices can also be pinned to one on their page.'}
+      </p>
       {versions.isPending ? (
         <Skeleton className="h-16 w-full" />
       ) : versions.isError ? (
@@ -223,6 +237,9 @@ function Versions({ id, current }: { id: string; current: string }) {
               {v.hash === current && <Badge variant="outline" className="font-normal">Current</Badge>}
               <span className="ml-auto text-xs text-muted-foreground">{fmtSize(v.size)}</span>
               <span className="w-24 text-right text-xs text-muted-foreground">{timeAgo(v.createdAt)}</span>
+              <span className="flex w-16 justify-end">
+                {v.hash !== current && <Button variant="ghost" size="sm" className="h-7" disabled={v.hash === viewing} aria-label={`View version ${v.hash.slice(0, 12)}`} onClick={() => onView(v.hash)}>{v.hash === viewing ? 'Open' : 'View'}</Button>}
+              </span>
             </li>
           ))}
         </ul>
@@ -236,9 +253,28 @@ export default function SkillDetailPage() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const skill = useQuery({ queryKey: ['skill', id], queryFn: () => api.get<Skill>(`/api/skills/${id}`), retry: false })
-  const hash = skill.data?.currentHash ?? ''
-  const files = useQuery({ queryKey: ['skill', id, 'files', hash], enabled: !!skill.data, placeholderData: keepPreviousData, queryFn: () => api.get<SkillFileInfo[]>(`/api/skills/${id}/files`) })
+  const [old, setOld] = useState<string | null>(null) // an older version being viewed
+  const hash = old ?? skill.data?.currentHash ?? ''
+  const files = useQuery({ queryKey: ['skill', id, 'files', hash], enabled: !!skill.data, placeholderData: keepPreviousData, queryFn: () => api.get<SkillFileInfo[]>(`/api/skills/${id}/files${versionQuery('?', old)}`) })
   const leaving = useRef(false)
+  const unsaved = useRef(false)
+  const editor = useRef<HTMLDivElement>(null)
+  const view = (h: string) => {
+    if (unsaved.current && !window.confirm('Discard unsaved changes to this file?')) return
+    setOld(h)
+    editor.current?.scrollIntoView({ block: 'start' })
+  }
+  const restore = useMutation({
+    mutationFn: (h: string) => api.post<Skill>(`/api/skills/${id}/restore`, { hash: h }),
+    onSuccess: (s) => {
+      qc.setQueryData(['skill', id], s)
+      setOld(null)
+      qc.invalidateQueries({ queryKey: ['skill', id] })
+      qc.invalidateQueries({ queryKey: ['skills'] })
+      toast.success('Restored version')
+    },
+    onError: (e) => toast.error(`Couldn't restore version: ${e.message}`),
+  })
   const del = useMutation({
     mutationFn: () => api.del(`/api/skills/${id}`),
     onSuccess: () => {
@@ -277,19 +313,25 @@ export default function SkillDetailPage() {
           />
         }
       />
-      <p className="-mt-3 mb-6 text-sm text-muted-foreground">
-        {s.usedOn === 0 ? 'Not assigned to any device.' : <>Used on {s.usedOn} device{s.usedOn === 1 ? '' : 's'}. </>}{' '}
-        <Link to="/devices" className="underline-offset-2 hover:underline">Manage assignments on Devices</Link>.
-      </p>
       {isGit && <GitSource skill={s} />}
+      <ItemAssignments kind="skill" id={s.id} name={s.name} />
+      <div ref={editor} className="scroll-mt-4" />
+      {old && (
+        <div role="status" className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2 text-sm">
+          <HistoryIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="mr-auto">Viewing older version <span className="font-mono text-xs">{old.slice(0, 12)}</span></span>
+          <Button variant="outline" size="sm" onClick={() => setOld(null)}>Back to current</Button>
+          {!isGit && <Button size="sm" disabled={restore.isPending} onClick={() => restore.mutate(old)}>{restore.isPending ? 'Restoring...' : 'Restore this version'}</Button>}
+        </div>
+      )}
       {files.isPending ? (
         <Skeleton className="h-96 w-full" />
       ) : files.isError ? (
         <EmptyState title="Couldn't load files" description={files.error.message} />
       ) : (
-        <Editor key={`${s.id}`} skill={s} files={files.data} readOnly={isGit} leaving={leaving} />
+        <Editor key={`${s.id}:${old ?? ''}`} skill={s} old={old} files={files.data} readOnly={isGit || old !== null} leaving={leaving} unsaved={unsaved} />
       )}
-      <Versions id={s.id} current={s.currentHash} />
+      <Versions id={s.id} current={s.currentHash} viewing={old} onView={view} readOnly={isGit} />
     </>
   )
 }

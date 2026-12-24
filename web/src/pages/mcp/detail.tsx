@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PlugZapIcon, Trash2Icon } from 'lucide-react'
-import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
+import { ItemAssignments } from '@/components/item-assignments'
 import { PageHeader } from '@/components/page-header'
 import { StatusDot } from '@/components/status-dot'
 import { Badge } from '@/components/ui/badge'
@@ -82,6 +83,16 @@ function Detail({ server }: { server: McpServer }) {
       refresh()
     },
   })
+  // A server that was just added is tested once, so its tools show up without another click.
+  const location = useLocation()
+  const autoTest = useRef(Boolean((location.state as { test?: boolean } | null)?.test))
+  useEffect(() => {
+    if (!autoTest.current) return
+    autoTest.current = false
+    navigate(location.pathname, { replace: true, state: null }) // not again on reload
+    test.mutate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const update = useMutation({
     mutationFn: (b: Partial<McpBody>) => api.patch<McpServer>(`/api/mcp/${server.id}`, b),
     onSuccess: (s) => {
@@ -135,6 +146,8 @@ function Detail({ server }: { server: McpServer }) {
 
       {remote && server.auth === 'oauth' && <OAuthCard server={server} />}
 
+      <ItemAssignments kind="mcp" id={server.id} name={server.name} />
+
       <section className="mb-8 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -176,7 +189,7 @@ function Detail({ server }: { server: McpServer }) {
             </>
           )
         ) : remote ? (
-          <p className="text-sm text-muted-foreground">No tools known yet. Test the connection to list them.</p>
+          <p className="text-sm text-muted-foreground">{test.isPending ? 'Connecting to list its tools...' : 'No tools known yet. Test the connection to list them.'}</p>
         ) : (
           <p className="text-sm text-muted-foreground">Local servers run on devices, so tools are discovered there and not by the hub.</p>
         )}

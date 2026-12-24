@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { PencilIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
+import { PencilIcon, RefreshCwIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { api, ApiError } from '@/lib/api'
 import { harnessLabel, timeAgo } from '@/lib/format'
 import type { Device, ItemResult, Profile } from '@/lib/types'
-import { SyncStatus } from './list'
+import { conflictsOf, SyncStatus } from './list'
 
 const NO_PROFILE = 'none'
 
@@ -45,7 +45,31 @@ function RenameButton({ device, onSave }: { device: Device; onSave: (name: strin
   )
 }
 
-const actionTone = (r: ItemResult) => (r.action === 'error' || r.action === 'conflict' ? 'text-destructive' : r.action === 'skipped' ? 'text-warning' : '')
+function Action({ r }: { r: ItemResult }) {
+  if (r.action === 'error') return <StatusDot status="error" label="error" />
+  if (r.action === 'conflict' || r.action === 'skipped') return <StatusDot status="warn" label={r.action} />
+  return r.action
+}
+
+/** What the last sync left alone, and how to let the hub's version in. */
+function Conflicts({ device }: { device: Device }) {
+  const items = conflictsOf(device)
+  if (items.length === 0) return null
+  return (
+    <section role="alert" className="mb-8 rounded-lg border border-warning/40 bg-warning/10 p-4 text-sm">
+      <h2 className="flex items-center gap-2 font-medium">
+        <TriangleAlertIcon className="size-4 shrink-0 text-warning" aria-hidden />
+        {items.length === 1 ? '1 item was not applied' : `${items.length} items were not applied`}
+      </h2>
+      <p className="mt-1 max-w-prose">This machine has its own, different version, and Peek never overwrites those. To use the hub's version, remove or rename the one on the machine, then sync again.</p>
+      <ul className="mt-2 space-y-1">
+        {items.map((r) => (
+          <li key={`${r.harness}:${r.kind}:${r.name}`}><span className="font-mono text-xs">{r.name}</span> in {harnessLabel(r.harness)}</li>
+        ))}
+      </ul>
+    </section>
+  )
+}
 
 function ReportTable({ device }: { device: Device }) {
   const report = device.lastReport
@@ -76,7 +100,7 @@ function ReportTable({ device }: { device: Device }) {
                   <TableCell>{harnessLabel(r.harness)}</TableCell>
                   <TableCell>{r.kind}</TableCell>
                   <TableCell className="font-mono text-xs">{r.name}</TableCell>
-                  <TableCell className={actionTone(r)}>{r.action}</TableCell>
+                  <TableCell><Action r={r} /></TableCell>
                   <TableCell className="whitespace-normal text-xs text-muted-foreground">{r.message}</TableCell>
                 </TableRow>
               ))}
@@ -107,8 +131,8 @@ export default function DeviceDetailPage() {
     onError: (e) => toast.error(`Couldn't save device: ${e.message}`),
   })
   const sync = useMutation({
-    mutationFn: () => api.post(`/api/devices/${id}/sync`),
-    onSuccess: () => toast.success('Sync requested'),
+    mutationFn: () => api.post<{ connected: boolean }>(`/api/devices/${id}/sync`),
+    onSuccess: (r) => (r.connected ? toast.success('Sync requested') : toast.info("This device isn't connected. It syncs as soon as it is back.")),
     onError: (e) => toast.error(`Couldn't request sync: ${e.message}`),
   })
   const revoke = useMutation({
@@ -186,9 +210,11 @@ export default function DeviceDetailPage() {
         </span>
       </div>
 
+      <Conflicts device={d} />
+
       <section className="mb-8">
         <h2 className="mb-1 text-sm font-semibold">Assignments</h2>
-        <p className="mb-3 text-xs text-muted-foreground">Inherit follows the profile. On and Off override it for this device.</p>
+        <p className="mb-3 text-xs text-muted-foreground">{d.profileId ? 'Inherit follows the profile. On and Off override it for this device.' : 'Switch on what each harness on this machine should get.'}</p>
         <AssignmentMatrix scope="device" scopeId={id} profileId={d.profileId} />
       </section>
 

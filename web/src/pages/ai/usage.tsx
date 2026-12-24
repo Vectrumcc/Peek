@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChartColumnIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { Bar, BarChart, LabelList, XAxis, YAxis } from 'recharts'
 import { DailyBars, fillDays } from '@/components/daily-bars'
 import { EmptyState } from '@/components/empty-state'
@@ -10,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { formatCompact, formatUsd } from '@/lib/format'
-import type { UsageResponse, UsageRow } from '@/lib/types'
+import type { AiPrice, UsageResponse, UsageRow } from '@/lib/types'
 
 const RANGES = [7, 30, 90] as const
 const costConfig = { cost: { label: 'Cost', color: 'var(--primary)' } } satisfies ChartConfig
@@ -18,11 +19,12 @@ const costConfig = { cost: { label: 'Cost', color: 'var(--primary)' } } satisfie
 const useUsage = (days: number, groupBy: 'day' | 'model' | 'device') =>
   useQuery({ queryKey: ['ai', 'usage', days, groupBy], queryFn: () => api.get<UsageResponse>(`/api/ai/usage?days=${days}&groupBy=${groupBy}`), refetchInterval: 30_000 })
 
-function Tile({ label, value }: { label: string; value: ReactNode }) {
+function Tile({ label, value, hint }: { label: string; value: ReactNode; hint?: ReactNode }) {
   return (
     <div className="rounded-lg border p-4">
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
+      {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
     </div>
   )
 }
@@ -36,7 +38,7 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function UsageTable({ rows, label, showProvider = false }: { rows: UsageRow[]; label: string; showProvider?: boolean }) {
+function UsageTable({ rows, label, showProvider = false, unpriced }: { rows: UsageRow[]; label: string; showProvider?: boolean; /** Rows whose cost is unknown because the model has no price. */ unpriced?: ReadonlySet<string> }) {
   return (
     <Table>
       <TableHeader>
@@ -63,7 +65,7 @@ function UsageTable({ rows, label, showProvider = false }: { rows: UsageRow[]; l
             <TableCell className="text-right tabular-nums">{formatCompact(r.cacheReadTokens)}</TableCell>
             <TableCell className="text-right tabular-nums">{formatCompact(r.cacheCreationTokens)}</TableCell>
             <TableCell className="text-right tabular-nums">{r.errors ? <span className="text-destructive">{r.errors}</span> : 0}</TableCell>
-            <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsd(r.cost)}</TableCell>
+            <TableCell className="text-right font-mono text-xs tabular-nums">{unpriced?.has(r.key) ? <span className="font-sans text-muted-foreground">No price set</span> : formatUsd(r.cost)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -108,11 +110,14 @@ export default function UsageTab() {
   const byDay = useUsage(days, 'day')
   const byModel = useUsage(days, 'model')
   const byDevice = useUsage(days, 'device')
+  const prices = useQuery({ queryKey: ['ai', 'prices'], queryFn: () => api.get<AiPrice[]>('/api/ai/prices'), staleTime: 30_000 })
 
   if (byDay.isPending || byModel.isPending || byDevice.isPending) return <Skeleton className="h-80 w-full" />
   const err = byDay.error ?? byModel.error ?? byDevice.error
   if (err) return <EmptyState title="Couldn't load usage" description={err.message} />
   const t = byDay.data!.totals
+  const priced = new Set((prices.data ?? []).map((p) => p.model))
+  const unpriced = new Set(prices.data ? byModel.data!.rows.filter((r) => r.cost === 0 && r.inputTokens + r.outputTokens > 0 && !priced.has(r.key)).map((r) => r.key) : [])
   const points = fillDays(byDay.data!.rows.map((r) => ({ day: r.key, requests: r.requests, cost: r.cost })), days)
 
   return (
@@ -128,7 +133,11 @@ export default function UsageTab() {
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Tile label="Requests" value={t.requests.toLocaleString()} />
-            <Tile label="Cost" value={formatUsd(t.cost)} />
+            <Tile
+              label="Cost"
+              value={formatUsd(t.cost)}
+              hint={unpriced.size > 0 && <><Link to="/ai?tab=models" className="underline underline-offset-2">{unpriced.size === 1 ? '1 model has' : `${unpriced.size} models have`} no price</Link></>}
+            />
             <Tile label="Tokens in / out" value={`${formatCompact(t.inputTokens)} / ${formatCompact(t.outputTokens)}`} />
             <Tile label="Errors" value={t.errors.toLocaleString()} />
           </div>
@@ -138,7 +147,7 @@ export default function UsageTab() {
             {showTable && <UsageTable rows={byDay.data!.rows} label="Day" />}
           </Panel>
           <Panel title="Cost by model"><CostByModel rows={byModel.data!.rows} /></Panel>
-          <Panel title="By model"><UsageTable rows={byModel.data!.rows} label="Model" showProvider /></Panel>
+          <Panel title="By model"><UsageTable rows={byModel.data!.rows} label="Model" showProvider unpriced={unpriced} /></Panel>
           <Panel title="By device"><UsageTable rows={byDevice.data!.rows} label="Device" /></Panel>
         </>
       )}

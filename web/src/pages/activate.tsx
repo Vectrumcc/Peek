@@ -1,12 +1,13 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { CheckCircle2Icon, XCircleIcon } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useTitle } from '@/hooks/use-title'
 import { api, ApiError } from '@/lib/api'
 import type { ApproveRequest, PendingDevice, Profile } from '@/lib/types'
 
@@ -59,6 +60,24 @@ function Result({ ok, title, text }: { ok: boolean; title: string; text: string 
   )
 }
 
+/** After approving: waits for the CLI to pick it up, then leads on to the device's assignments. */
+function Approved({ code, configured }: { code: string; /** The device already gets something, from a profile or an earlier login. */ configured: boolean }) {
+  const q = useQuery({
+    queryKey: ['approved-device', code],
+    queryFn: () => api.get<PendingDevice>(`/api/device/pending/${encodeURIComponent(code)}`),
+    refetchInterval: (query) => (query.state.data?.deviceId || query.state.data?.status === 'expired' ? false : 1500),
+  })
+  const id = q.data?.deviceId
+  const expired = !id && q.data?.status === 'expired'
+  if (expired) return <Result ok={false} title="The machine never connected" text="The CLI stopped waiting before it got the approval. Run peek login on it again." />
+  return (
+    <>
+      <Result ok title="Device approved" text={id ? (configured ? 'It is connected and syncing.' : 'It is connected. Nothing is assigned to it yet.') : 'Waiting for the machine to connect...'} />
+      {id && <Button asChild className="mt-4 w-full"><Link to={`/devices/${id}`}>{configured ? 'Open device' : 'Choose what it gets'}</Link></Button>}
+    </>
+  )
+}
+
 function Decision({ code }: { code: string }) {
   const pending = useQuery({ queryKey: ['pending-device', code], queryFn: () => api.get<PendingDevice>(`/api/device/pending/${encodeURIComponent(code)}`), retry: false })
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: () => api.get<Profile[]>('/api/profiles') })
@@ -75,7 +94,7 @@ function Decision({ code }: { code: string }) {
     onSuccess: () => setOutcome('denied'),
   })
 
-  if (outcome === 'approved') return <Result ok title="Device approved" text="The CLI will finish on its own. You can close this tab." />
+  if (outcome === 'approved') return <Approved code={code} configured={profile !== NO_PROFILE || !!pending.data?.relinkDevice} />
   if (outcome === 'denied') return <Result ok={false} title="Device denied" text="The CLI was told the request was rejected." />
 
   if (pending.isPending) return <Skeleton className="h-64 w-full" />
@@ -170,5 +189,6 @@ function Decision({ code }: { code: string }) {
 export default function ActivatePage() {
   const [params] = useSearchParams()
   const code = params.get('code')
+  useTitle('Activate a device')
   return code ? <Decision key={code} code={normalize(code)} /> : <CodeEntry />
 }

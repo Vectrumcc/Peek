@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
+import { useTitle } from '@/hooks/use-title'
 
-/** Title row used by every page: title + one-line description left, actions right. */
+/** Title row used by every page: title + one-line description left, actions right. Also names the browser tab. */
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+  useTitle(title)
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">

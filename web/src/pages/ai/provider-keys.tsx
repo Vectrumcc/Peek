@@ -47,10 +47,10 @@ function AddDialog({ onClose }: { onClose: () => void }) {
       qc.invalidateQueries({ queryKey: statusKey })
       qc.invalidateQueries({ queryKey: ['ai', 'models'] })
       qc.invalidateQueries({ queryKey: aliasesKey })
-      toast.success('Added API key')
+      toast.success('Added provider key')
       onClose()
     },
-    onError: (e) => toast.error(`Couldn't add API key: ${e.message}`),
+    onError: (e) => toast.error(`Couldn't add provider key: ${e.message}`),
   })
   const valid = apiKey.trim() !== '' && (!compat || (name.trim() !== '' && baseUrl.trim() !== ''))
   const submit = (e: FormEvent) => {
@@ -66,9 +66,9 @@ function AddDialog({ onClose }: { onClose: () => void }) {
   }
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent keepOpen className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Add API key</DialogTitle>
+          <DialogTitle>Add provider key</DialogTitle>
           <DialogDescription>Requests for matching models use this key. The key is stored by the proxy and never shown again.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
@@ -99,7 +99,7 @@ function AddDialog({ onClose }: { onClose: () => void }) {
               hint="Upstream model names, each with an optional alias clients can send instead."
             />
           </div>
-          <Button type="submit" disabled={!valid || save.isPending}>{save.isPending ? 'Adding...' : 'Add API key'}</Button>
+          <Button type="submit" disabled={!valid || save.isPending}>{save.isPending ? 'Adding...' : 'Add provider key'}</Button>
         </form>
       </DialogContent>
     </Dialog>
@@ -134,11 +134,11 @@ export default function ProviderKeysTab() {
       qc.invalidateQueries({ queryKey: providerKeysKey })
       qc.invalidateQueries({ queryKey: statusKey })
       qc.invalidateQueries({ queryKey: ['ai', 'models'] })
-      toast.success('Deleted API key')
+      toast.success('Deleted provider key')
     },
-    onError: (e) => toast.error(`Couldn't delete API key: ${e.message}`),
+    onError: (e) => toast.error(`Couldn't delete provider key: ${e.message}`),
   })
-  const add = <Button size="sm" onClick={() => setAdding(true)}><PlusIcon /> Add API key</Button>
+  const add = <Button size="sm" onClick={() => setAdding(true)}><PlusIcon /> Add provider key</Button>
   const nothingYet = keys.data?.length === 0 && accounts.data?.length === 0
 
   return (
@@ -148,9 +148,9 @@ export default function ProviderKeysTab() {
       {keys.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : keys.isError ? (
-        <EmptyState title="Couldn't load API keys" description={keys.error.message} />
+        <EmptyState title="Couldn't load provider keys" description={keys.error.message} />
       ) : keys.data.length === 0 ? (
-        <EmptyState icon={KeyRoundIcon} title="No API keys yet" description="Add an Anthropic, OpenAI, Gemini or OpenAI-compatible key (OpenRouter, ...) the proxy can use." action={add} />
+        <EmptyState icon={KeyRoundIcon} title="No provider keys yet" description="Add an Anthropic, OpenAI, Gemini or OpenAI-compatible key (OpenRouter, ...) the proxy can use." action={add} />
       ) : (
         <>
           <div className="flex justify-end">{add}</div>
@@ -179,7 +179,7 @@ export default function ProviderKeysTab() {
                     <TableCell>
                       <ConfirmDialog
                         trigger={<Button variant="ghost" size="icon-sm" aria-label={`Delete ${k.name || KIND_LABELS[k.kind]} key ${k.keyMasked}`}><Trash2Icon /></Button>}
-                        title="Delete this API key?"
+                        title="Delete this provider key?"
                         description="Requests stop using it immediately."
                         onConfirm={() => remove.mutate(k)}
                       />

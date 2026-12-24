@@ -26,6 +26,9 @@ export function McpStatus({ s }: { s: McpServer }) {
   return <StatusDot status="idle" label="Not tested" />
 }
 
+/** The hub can reach it without the owner doing anything first. */
+const testable = (s: McpServer) => s.mode === 'remote' && s.enabled && s.auth !== 'oauth'
+
 const COMMAND_PLACEHOLDER = 'claude mcp add --transport http sentry https://mcp.sentry.dev/mcp'
 
 /** Paste box above the add form: reads a `claude mcp add ...` (or codex/gemini command, URL, JSON snippet) into the form. */
@@ -93,7 +96,7 @@ function AddDialog({ trigger }: { trigger: ReactNode }) {
       qc.invalidateQueries({ queryKey: ['mcp'] })
       toast.success(s.auth === 'oauth' ? `Added ${s.name}. Sign in to connect it.` : `Added ${s.name}`)
       setOpen(false)
-      navigate(`/mcp-servers/${s.id}`)
+      navigate(`/mcp-servers/${s.id}`, { state: { test: testable(s) } })
     },
     onError: (e) => toast.error(`Couldn't add server: ${e.message}`),
   })
@@ -105,7 +108,7 @@ function AddDialog({ trigger }: { trigger: ReactNode }) {
   return (
     <Dialog open={open} onOpenChange={change}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent keepOpen className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Add MCP server</DialogTitle>
           <DialogDescription>Paste the command from the server's docs, or fill in the fields yourself.</DialogDescription>
@@ -145,10 +148,18 @@ function PasteDialog({ trigger }: { trigger: ReactNode }) {
     mutationFn: () => api.post<McpImportResult>('/api/mcp/import-json', { json: text }),
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['mcp'] })
+      void testAll(r.created.filter(testable))
       if (r.created.length) toast.success(`Imported ${r.created.length} server${r.created.length === 1 ? '' : 's'}`)
     },
     onError: (e) => toast.error(`Import failed: ${e.message}`),
   })
+  // One at a time: each may start a process on the hub. A failure shows as the server's status.
+  const testAll = async (servers: McpServer[]) => {
+    for (const s of servers) {
+      await api.post(`/api/mcp/${s.id}/test`).catch(() => {})
+      qc.invalidateQueries({ queryKey: ['mcp'] })
+    }
+  }
   const close = (o: boolean) => {
     setOpen(o)
     if (!o) {
@@ -160,7 +171,7 @@ function PasteDialog({ trigger }: { trigger: ReactNode }) {
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent keepOpen className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Paste JSON</DialogTitle>
           <DialogDescription>

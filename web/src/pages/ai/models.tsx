@@ -18,7 +18,7 @@ export const aliasesKey = ['ai', 'aliases'] as const
  * Number cell that saves on blur / Enter when the value changed. While it is not focused it always shows the
  * server value, so a refetch (or a rejected save) is reflected instead of leaving stale text behind.
  */
-function PriceInput({ value, label, onSave }: { value: number; label: string; onSave: (n: number) => void }) {
+function PriceInput({ value, label, onSave }: { /** null = no price set. */ value: number | null; label: string; onSave: (n: number) => void }) {
   const [text, setText] = useState<string | null>(null) // null = not editing
   const commit = () => {
     const n = Number.parseFloat(text ?? '')
@@ -27,8 +27,8 @@ function PriceInput({ value, label, onSave }: { value: number; label: string; on
   }
   return (
     <Input
-      type="number" min={0} step="any" inputMode="decimal" aria-label={label} className="h-8 w-24 font-mono text-xs"
-      value={text ?? String(value)} onFocus={() => setText(String(value))} onChange={(e) => setText(e.target.value)}
+      type="number" min={0} step="any" inputMode="decimal" aria-label={label} placeholder="Not set" className="h-8 w-24 font-mono text-xs"
+      value={text ?? String(value ?? '')} onFocus={() => setText(String(value ?? ''))} onChange={(e) => setText(e.target.value)}
       onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
     />
   )
@@ -140,14 +140,17 @@ export default function ModelsTab() {
   const savePrice = useMutation({
     mutationFn: ({ model, input, output }: { model: string; input: number; output: number }) =>
       api.put(`/api/ai/prices/${encodeURIComponent(model)}`, { input, output }),
-    onSettled: () => qc.invalidateQueries({ queryKey: modelsKey }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: modelsKey })
+      qc.invalidateQueries({ queryKey: ['ai', 'prices'] })
+    },
     onError: (e) => toast.error(`Couldn't save price: ${e.message}`),
   })
 
   return (
     <div className="space-y-6">
       <section className="space-y-3">
-        <p className="text-xs text-muted-foreground">Prices are USD per 1M tokens and drive the cost shown in Usage. Models without a price count as $0.</p>
+        <p className="text-xs text-muted-foreground">Prices are USD per 1M tokens and drive the cost shown in Usage. Models without a price are left out of the cost; enter 0 for a free one.</p>
         {models.isPending ? (
           <Skeleton className="h-40 w-full" />
         ) : models.isError ? (
@@ -167,13 +170,13 @@ export default function ModelsTab() {
               </TableHeader>
               <TableBody>
                 {models.data.map((m) => {
-                  const p = m.price ?? { input: 0, output: 0 }
+                  const p = m.price
                   return (
                     <TableRow key={m.id}>
                       <TableCell className="max-w-72 truncate font-mono text-xs" title={m.id}>{m.id}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{m.ownedBy}</TableCell>
-                      <TableCell><PriceInput value={p.input} label={`Input price for ${m.id}`} onSave={(n) => savePrice.mutate({ model: m.id, input: n, output: p.output })} /></TableCell>
-                      <TableCell><PriceInput value={p.output} label={`Output price for ${m.id}`} onSave={(n) => savePrice.mutate({ model: m.id, input: p.input, output: n })} /></TableCell>
+                      <TableCell><PriceInput value={p?.input ?? null} label={`Input price for ${m.id}`} onSave={(n) => savePrice.mutate({ model: m.id, input: n, output: p?.output ?? 0 })} /></TableCell>
+                      <TableCell><PriceInput value={p?.output ?? null} label={`Output price for ${m.id}`} onSave={(n) => savePrice.mutate({ model: m.id, input: p?.input ?? 0, output: n })} /></TableCell>
                     </TableRow>
                   )
                 })}

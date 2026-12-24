@@ -43,7 +43,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 export function CodeBlock({ code, className }: { code: string; className?: string }) {
   return (
     <div className={cn('relative rounded-md border bg-muted/50', className)}>
-      <pre className="overflow-x-auto p-3 pr-11 font-mono text-[13px] leading-relaxed">
+      <pre className="mr-10 overflow-x-auto p-3 font-mono text-[13px] leading-relaxed">
         <code>{code}</code>
       </pre>
       <div className="absolute right-1 top-1">
