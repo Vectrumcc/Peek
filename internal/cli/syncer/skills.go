@@ -164,6 +164,51 @@ func intact(dir string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// dirHash is the hash the hub gives a skill with exactly the content of
+// dir, or "" when dir is not a plain copy: a symlink, or a tree holding
+// links or special files, is the user's own setup and never matches.
+func dirHash(dir string) string {
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() {
+		return ""
+	}
+	files := map[string]skillpack.File{}
+	var l skillpack.Limiter
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", p)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if err := l.Add(info.Size()); err != nil {
+			return err
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = skillpack.File{Data: data, Mode: info.Mode()}
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+	_, hash, err := skillpack.Pack(files)
+	if err != nil {
+		return ""
+	}
+	return hash
+}
+
 // gcCache drops cached skill versions the manifest no longer references.
 func gcCache(dataDir string, m *manifest.Manifest) {
 	keep := map[string]bool{}

@@ -67,7 +67,7 @@ func Run(ctx context.Context, opts Options, d Deps) error {
 		}
 	}
 	if opts.Server == "" {
-		return errors.New("--server is required")
+		return errors.New("which hub? run `peek login --server http://<hub>:8080`")
 	}
 	server := hubclient.NormalizeServer(opts.Server)
 	if opts.CAFile != "" {

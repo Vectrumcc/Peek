@@ -33,6 +33,8 @@ type Deps struct {
 	// Exe returns the path of the peek binary to run as the daemon; nil
 	// uses the running executable.
 	Exe func() (string, error)
+	// Confirm asks the user a yes/no question; nil never asks.
+	Confirm func(ctx context.Context, question string) bool
 }
 
 // DefaultDeps returns the production wiring.
@@ -40,6 +42,7 @@ func DefaultDeps() Deps {
 	return Deps{
 		Detect:   detectHarnesses,
 		Adapters: defaultAdapters,
+		Confirm:  confirmTTY,
 	}
 }
 

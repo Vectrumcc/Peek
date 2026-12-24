@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,10 @@ type DaemonCtl interface {
 	Install(ctx context.Context, binPath string) error
 	Uninstall(ctx context.Context) error
 	UnitPath() string
+	// Lingering reports whether the user's services keep running without a
+	// login session; EnableLinger turns that on.
+	Lingering(ctx context.Context) bool
+	EnableLinger(ctx context.Context) error
 }
 
 func (d Deps) daemon() DaemonCtl {
@@ -135,7 +140,53 @@ func installDaemon(ctx context.Context, out io.Writer, d Deps) {
 		return
 	}
 	fmt.Fprintf(out, "Installed and started the systemd user service %s.\n", daemon.UnitName)
-	fmt.Fprintln(out, lingerHint)
+	keepRunning(ctx, out, d, ctl)
+}
+
+// keepRunning makes sure the daemon outlives the login session: it asks when
+// it can (Deps.Confirm) and prints the command otherwise.
+func keepRunning(ctx context.Context, out io.Writer, d Deps, ctl DaemonCtl) {
+	if ctl.Lingering(ctx) {
+		return
+	}
+	if d.Confirm == nil || !d.Confirm(ctx, "Keep syncing while you are logged out of this machine?") {
+		fmt.Fprintln(out, lingerHint)
+		return
+	}
+	if err := ctl.EnableLinger(ctx); err != nil {
+		fmt.Fprintf(out, "Could not enable it: %v\n", err)
+		fmt.Fprintln(out, lingerHint)
+		return
+	}
+	fmt.Fprintln(out, "Done, syncing continues after you log out.")
+}
+
+// confirmTTY asks a yes/no question on the terminal, default no. It reads
+// /dev/tty because stdin is the script in `curl ... | sh`. Without a
+// terminal, or when ctx ends, the answer is no.
+func confirmTTY(ctx context.Context, question string) bool {
+	if st, err := os.Stdout.Stat(); err != nil || st.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer tty.Close()
+	fmt.Fprintf(tty, "%s [y/N] ", question)
+	answer := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(tty).ReadString('\n')
+		answer <- line
+	}()
+	select {
+	case <-ctx.Done():
+		fmt.Fprintln(tty)
+		return false
+	case a := <-answer:
+		a = strings.ToLower(strings.TrimSpace(a))
+		return a == "y" || a == "yes"
+	}
 }
 
 // updateRetryAfter is how long a failed or ineffective update to the same

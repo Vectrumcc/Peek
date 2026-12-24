@@ -2,7 +2,8 @@
 //
 // Everything it installs is recorded in the manifest; items not in the
 // manifest belong to the user and are never changed or removed. A desired
-// item that collides with such a user item is reported as a conflict.
+// item that collides with such a user item is taken over when the two are
+// identical, and reported as a conflict otherwise.
 package syncer
 
 import (
@@ -60,6 +61,9 @@ const (
 
 	ActionInstalled = "installed"
 	ActionUpdated   = "updated"
+	// ActionAdopted: the user's own copy was identical, so peek manages it
+	// from now on.
+	ActionAdopted   = "adopted"
 	ActionRemoved   = "removed"
 	ActionUnchanged = "unchanged"
 	ActionSkipped   = "skipped"
@@ -67,8 +71,26 @@ const (
 	ActionError     = "error"
 )
 
+// Conflicts counts the items skipped because the user's own version is in
+// the way.
+func Conflicts(results []protocol.ItemResult) int {
+	n := 0
+	for _, r := range results {
+		if r.Action == ActionConflict {
+			n++
+		}
+	}
+	return n
+}
+
+// gatewayName is the hub's own MCP entry.
+const gatewayName = "peek"
+
 const (
-	msgConflict     = "exists and is not managed by peek"
+	msgConflict     = "your own version differs from the hub's; remove or rename it on this machine, then run `peek sync`"
+	msgProxy        = "your own provider settings are in the way; remove them on this machine, then run `peek sync`"
+	msgAdopted      = "already on this machine; managed by peek from now on"
+	msgKept         = "was here before peek; left in place"
 	msgProvided     = "provided via ~/.claude/skills"
 	msgNotInstalled = "harness not installed; entry left in config"
 )
@@ -130,8 +152,10 @@ func Run(ctx context.Context, c Client, adapters []harness.Adapter, opts Options
 }
 
 // Uninstall removes every item in the manifest from the harnesses, then
-// deletes the manifest and the skill cache. Items that fail to uninstall
-// come back as error results; they are left in place and forgotten.
+// deletes the manifest and the skill cache. Items the user had before peek
+// took them over are left in place and reported as skipped. Items that fail
+// to uninstall come back as error results; they are left in place and
+// forgotten.
 func Uninstall(ctx context.Context, adapters []harness.Adapter, opts Options) ([]protocol.ItemResult, error) {
 	opts.DryRun = false
 	opts.defaults()
@@ -144,7 +168,7 @@ func Uninstall(ctx context.Context, adapters []harness.Adapter, opts Options) ([
 	if err != nil {
 		return nil, err
 	}
-	r := &runner{ctx: ctx, opts: opts, m: m}
+	r := &runner{ctx: ctx, opts: opts, m: m, leaving: true}
 	r.apply(adapters, nil, detect(adapters))
 	if err := manifest.Remove(opts.DataDir); err != nil {
 		return r.results, err
@@ -163,6 +187,7 @@ type runner struct {
 	client  Client
 	opts    Options
 	m       *manifest.Manifest
+	leaving bool // uninstalling: adopted items stay
 	results []protocol.ItemResult
 	saveErr error
 }
@@ -242,7 +267,7 @@ func cmpBool(x, y bool) int {
 }
 
 // claudeSkills lists the skills present in ~/.claude/skills after this
-// run's Claude Code pass: ours (installed, updated, unchanged) and the
+// run's Claude Code pass: ours (installed, updated, adopted, unchanged) and the
 // user's own (conflict). Failed installs are not, so OpenCode keeps its
 // working copy.
 func (r *runner) claudeSkills() map[string]bool {
@@ -252,7 +277,7 @@ func (r *runner) claudeSkills() map[string]bool {
 			continue
 		}
 		switch res.Action {
-		case ActionInstalled, ActionUpdated, ActionUnchanged, ActionConflict:
+		case ActionInstalled, ActionUpdated, ActionAdopted, ActionUnchanged, ActionConflict:
 			out[res.Name] = true
 		}
 	}
@@ -304,6 +329,8 @@ func (r *runner) syncSkills(a harness.Adapter, refs []protocol.SkillRef, provide
 			r.add(id, KindSkill, n, ActionUnchanged, msgProvided)
 		case wanted:
 			r.syncSkill(a, ref)
+		case r.leaving && r.m.IsAdopted(id, KindSkill, n):
+			r.add(id, KindSkill, n, ActionSkipped, msgKept)
 		default:
 			r.removeSkill(a, n, "")
 		}
@@ -321,6 +348,14 @@ func (r *runner) syncSkill(a harness.Adapter, ref protocol.SkillRef) {
 	present := exists(target)
 	action := ActionInstalled
 	switch {
+	case present && !managed && dirHash(target) == ref.Hash:
+		if !r.opts.DryRun {
+			r.setSkill(id, ref)
+			r.m.SetAdopted(id, KindSkill, ref.Name, true)
+			r.save()
+		}
+		r.add(id, KindSkill, ref.Name, ActionAdopted, msgAdopted)
+		return
 	case present && !managed:
 		r.add(id, KindSkill, ref.Name, ActionConflict, msgConflict)
 		return
@@ -342,12 +377,17 @@ func (r *runner) syncSkill(a harness.Adapter, ref protocol.SkillRef) {
 		r.add(id, KindSkill, ref.Name, ActionError, err.Error())
 		return
 	}
+	r.setSkill(id, ref)
+	r.save()
+	r.add(id, KindSkill, ref.Name, action, "")
+}
+
+// setSkill records ref as installed by us.
+func (r *runner) setSkill(id protocol.Harness, ref protocol.SkillRef) {
 	if r.m.Skills[id] == nil {
 		r.m.Skills[id] = map[string]string{}
 	}
 	r.m.Skills[id][ref.Name] = ref.Hash
-	r.save()
-	r.add(id, KindSkill, ref.Name, action, "")
 }
 
 func (r *runner) removeSkill(a harness.Adapter, name, msg string) {
@@ -363,6 +403,7 @@ func (r *runner) removeSkill(a harness.Adapter, name, msg string) {
 		}
 	}
 	delete(r.m.Skills[id], name)
+	r.m.SetAdopted(id, KindSkill, name, false)
 	r.save()
 	r.add(id, KindSkill, name, ActionRemoved, msg)
 }
@@ -372,6 +413,15 @@ func (r *runner) removeSkill(a harness.Adapter, name, msg string) {
 func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry, detected bool) {
 	id := a.ID()
 	owned := r.m.MCP[id]
+	if r.leaving {
+		owned = slices.DeleteFunc(slices.Clone(owned), func(n string) bool {
+			kept := r.m.IsAdopted(id, KindMCP, n)
+			if kept {
+				r.add(id, KindMCP, n, ActionSkipped, msgKept)
+			}
+			return kept
+		})
+	}
 	if len(entries) == 0 && len(owned) == 0 {
 		return
 	}
@@ -397,6 +447,8 @@ func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry, detecte
 		switch {
 		case slices.Contains(plan.Conflicts, n):
 			return ActionConflict
+		case slices.Contains(plan.Adopt, n):
+			return ActionAdopted
 		case !slices.Contains(plan.Upsert, n):
 			return ActionUnchanged
 		}
@@ -407,11 +459,11 @@ func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry, detecte
 	}
 	removals := slices.Sorted(slices.Values(plan.Remove))
 
-	if r.opts.DryRun || len(plan.Upsert) == 0 && len(removals) == 0 {
+	if r.opts.DryRun || len(plan.Upsert) == 0 && len(plan.Adopt) == 0 && len(removals) == 0 {
 		var newOwned []string
 		for _, e := range entries {
 			action := planned(e.Name)
-			r.add(id, KindMCP, e.Name, action, conflictMsg(action))
+			r.add(id, KindMCP, e.Name, action, actionMsg(action))
 			if action != ActionConflict {
 				newOwned = append(newOwned, e.Name) // includes re-adopted entries
 			}
@@ -448,6 +500,17 @@ func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry, detecte
 		case slices.Contains(written, n):
 			r.add(id, KindMCP, n, planned(n), "")
 			newOwned = append(newOwned, n)
+		case slices.Contains(plan.Adopt, n):
+			if other != nil {
+				// Not sure it moved under our control: try again next time.
+				r.add(id, KindMCP, n, ActionError, other.Error())
+				continue
+			}
+			r.add(id, KindMCP, n, ActionAdopted, msgAdopted)
+			newOwned = append(newOwned, n)
+			if n != gatewayName { // that one was ours all along
+				r.m.SetAdopted(id, KindMCP, n, true)
+			}
 		case other == nil || !slices.Contains(plan.Upsert, n):
 			r.add(id, KindMCP, n, ActionUnchanged, "")
 			newOwned = append(newOwned, n)
@@ -462,6 +525,7 @@ func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry, detecte
 		switch {
 		case other == nil:
 			r.add(id, KindMCP, n, ActionRemoved, "")
+			r.m.SetAdopted(id, KindMCP, n, false)
 		case !detected && errors.Is(other, exec.ErrNotFound):
 			// The harness CLI is gone, so nobody can remove the entry for
 			// us; stop owning it rather than failing every sync.
@@ -476,9 +540,12 @@ func (r *runner) syncMCP(a harness.Adapter, entries []protocol.MCPEntry, detecte
 	r.save()
 }
 
-func conflictMsg(action string) string {
-	if action == ActionConflict {
+func actionMsg(action string) string {
+	switch action {
+	case ActionConflict:
 		return msgConflict
+	case ActionAdopted:
+		return msgAdopted
 	}
 	return ""
 }
@@ -563,7 +630,7 @@ func (r *runner) syncAIProxy(a harness.Adapter, cfg *protocol.AIProxyConfig) {
 	var ce *harness.ConflictError
 	switch {
 	case errors.As(err, &ce):
-		r.add(id, KindAIProxy, name, ActionConflict, msgConflict)
+		r.add(id, KindAIProxy, name, ActionConflict, msgProxy)
 		r.m.AIProxy[id] = false
 	case err != nil:
 		r.add(id, KindAIProxy, name, ActionError, err.Error())

@@ -54,7 +54,8 @@ type Adapter interface {
 	// - written - conflicts). An entry whose name already exists as a
 	// foreign entry is skipped and reported in a *ConflictError; the other
 	// items are still applied, so callers treat a lone *ConflictError as
-	// partial success. Other failures are joined into err alongside it
+	// partial success. A foreign entry identical to the desired one is taken
+	// over instead (MCPPlan.Adopt) and is not listed in written either. Other failures are joined into err alongside it
 	// (use errors.As to find the conflict).
 	ApplyMCP(entries []protocol.MCPEntry, owned []string) (written []string, err error)
 	// SetAIProxy points the harness at the hub's AI proxy; nil removes what
@@ -218,14 +219,17 @@ func dirExists(p string) bool {
 // mcpPlan is the outcome of comparing desired entries with the current ones.
 type mcpPlan struct {
 	upsert    []protocol.MCPEntry
+	adopt     []protocol.MCPEntry
 	remove    []string
 	conflicts []string
 }
 
-// MCPPlan is what ApplyMCP would do: names to add or change, owned names
-// to remove, and desired names skipped as foreign.
+// MCPPlan is what ApplyMCP would do: names to add or change, the user's own
+// entries that already match and are taken over, owned names to remove, and
+// desired names skipped as foreign.
 type MCPPlan struct {
 	Upsert    []string
+	Adopt     []string
 	Remove    []string
 	Conflicts []string
 }
@@ -235,12 +239,17 @@ func (p mcpPlan) export() MCPPlan {
 	for _, e := range p.upsert {
 		out.Upsert = append(out.Upsert, e.Name)
 	}
+	for _, e := range p.adopt {
+		out.Adopt = append(out.Adopt, e.Name)
+	}
 	return out
 }
 
 // planMCP decides what ApplyMCP does. foreign reports names that exist but
 // are not ours; current holds every existing entry for the equality check.
-func planMCP(current map[string]protocol.MCPEntry, entries []protocol.MCPEntry, owned []string, foreign func(string) bool) mcpPlan {
+// exact returns a foreign entry that can be taken over without losing
+// anything: one made only of fields we model.
+func planMCP(current map[string]protocol.MCPEntry, entries []protocol.MCPEntry, owned []string, foreign func(string) bool, exact func(string) (protocol.MCPEntry, bool)) mcpPlan {
 	var p mcpPlan
 	wanted := map[string]bool{}
 	for _, e := range entries {
@@ -248,7 +257,11 @@ func planMCP(current map[string]protocol.MCPEntry, entries []protocol.MCPEntry, 
 		cur, exists := current[e.Name]
 		switch {
 		case foreign(e.Name):
-			p.conflicts = append(p.conflicts, e.Name)
+			if mine, ok := exact(e.Name); ok && sameEntry(mine, e) {
+				p.adopt = append(p.adopt, e)
+			} else {
+				p.conflicts = append(p.conflicts, e.Name)
+			}
 		case exists && sameEntry(cur, e):
 		default:
 			p.upsert = append(p.upsert, e)
@@ -269,6 +282,29 @@ func ownedForeign(current map[string]protocol.MCPEntry, owned []string) func(str
 		_, exists := current[n]
 		return exists && !slices.Contains(owned, n)
 	}
+}
+
+// exactIn is the exact func for formats whose current map also holds the
+// foreign entries; names lists the entries made only of modelled fields.
+func exactIn(current map[string]protocol.MCPEntry, names map[string]bool) func(string) (protocol.MCPEntry, bool) {
+	return func(n string) (protocol.MCPEntry, bool) {
+		e, ok := current[n]
+		return e, ok && names[n]
+	}
+}
+
+// onlyFields reports whether m has no keys besides fields and those in
+// defaults, which must hold the given value (one that changes nothing).
+func onlyFields(m map[string]any, defaults map[string]any, fields ...string) bool {
+	for k, v := range m {
+		if d, ok := defaults[k]; ok && v == d {
+			continue
+		}
+		if !slices.Contains(fields, k) {
+			return false
+		}
+	}
+	return len(m) > 0
 }
 
 // finish turns per-item failures and conflicts into ApplyMCP's error.

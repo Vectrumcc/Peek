@@ -25,6 +25,7 @@ import (
 type fakeDaemon struct {
 	log        *[]string
 	installErr error
+	lingering  bool
 }
 
 func (f *fakeDaemon) Install(_ context.Context, bin string) error {
@@ -33,6 +34,11 @@ func (f *fakeDaemon) Install(_ context.Context, bin string) error {
 }
 func (f *fakeDaemon) Uninstall(context.Context) error {
 	*f.log = append(*f.log, "uninstall")
+	return nil
+}
+func (f *fakeDaemon) Lingering(context.Context) bool { return f.lingering }
+func (f *fakeDaemon) EnableLinger(context.Context) error {
+	*f.log = append(*f.log, "linger")
 	return nil
 }
 func (f *fakeDaemon) UnitPath() string { return "/units/peek.service" }
@@ -261,5 +267,70 @@ func TestLogoutWithCorruptConfig(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "Warning") {
 		t.Errorf("no warning: %q", errOut.String())
+	}
+}
+
+func TestLoginOffersLinger(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		lingering, yes     bool
+		wantLog            string
+		wantAsk, wantsHint bool
+	}{
+		{"accepted", false, true, "install /opt/peek;linger", true, false},
+		{"declined", false, false, "install /opt/peek", true, true},
+		{"already on", true, true, "install /opt/peek", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolate(t)
+			srv, _ := agentHub(t)
+			var log []string
+			asked := false
+			out, err := run(t, Deps{
+				Detect:   func() []protocol.Harness { return nil },
+				Adapters: noExecAdapters(t, os.Getenv("HOME")),
+				Daemon:   &fakeDaemon{log: &log, lingering: tc.lingering},
+				Exe:      func() (string, error) { return "/opt/peek", nil },
+				Confirm:  func(context.Context, string) bool { asked = true; return tc.yes },
+			}, "login", "--server", srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(log, ";") != tc.wantLog || asked != tc.wantAsk || strings.Contains(out, "enable-linger") != tc.wantsHint {
+				t.Errorf("log=%v asked=%v out=%q", log, asked, out)
+			}
+		})
+	}
+}
+
+func TestSyncReportsConflictsAndEmptyDevice(t *testing.T) {
+	isolate(t)
+	home := os.Getenv("HOME")
+	srv, _ := agentHub(t)
+	if err := config.Save(config.Config{Server: srv.URL, Token: "t", DeviceID: "d1", DeviceName: "box"}); err != nil {
+		t.Fatal(err)
+	}
+	d := Deps{Adapters: noExecAdapters(t, home)}
+
+	// Codex is not installed here, so nothing applies to this machine.
+	out, err := run(t, d, "sync")
+	if err != nil || !strings.Contains(out, "Nothing is assigned") || !strings.Contains(out, srv.URL+"/devices/d1") {
+		t.Fatalf("%v %q", err, out)
+	}
+
+	mine := filepath.Join(home, ".codex", "skills", "pdf", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = run(t, d, "sync")
+	if err != nil || !strings.Contains(out, "1 conflict.") || !strings.Contains(out, "1 item not applied") {
+		t.Errorf("sync: %v %q", err, out)
+	}
+	out, err = run(t, d, "status")
+	if err != nil || !strings.Contains(out, "Pending:    none\nConflicts:  1") {
+		t.Errorf("status: %v %q", err, out)
 	}
 }

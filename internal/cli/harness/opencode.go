@@ -83,19 +83,22 @@ func (o *openCode) load() (*jsonDoc, string, error) {
 // entries returns one entry per key of mcp.servers and, separately, per
 // deprecated mcp.<n> key. Values are decoded leniently: a shape we do not
 // understand keeps an empty Type, so the name still counts as taken and is
-// never overwritten.
-func (o *openCode) entries(doc *jsonDoc) (servers, legacy map[string]protocol.MCPEntry, err error) {
-	servers, legacy = map[string]protocol.MCPEntry{}, map[string]protocol.MCPEntry{}
+// never overwritten. exact names the servers that use no field we do not
+// model.
+func (o *openCode) entries(doc *jsonDoc) (servers, legacy map[string]protocol.MCPEntry, exact map[string]bool, err error) {
+	servers, legacy, exact = map[string]protocol.MCPEntry{}, map[string]protocol.MCPEntry{}, map[string]bool{}
 	var raw map[string]json.RawMessage
 	if _, err := doc.get([]string{"mcp", "servers"}, &raw); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for name, r := range raw {
 		servers[name] = decodeOpenCodeMCP(name, r)
+		m, _ := looseObject(r)
+		exact[name] = onlyFields(m, map[string]any{"enabled": true, "oauth": false}, "type", "command", "environment", "url", "headers")
 	}
 	raw = nil
 	if _, err := doc.get([]string{"mcp"}, &raw); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for name, r := range raw {
 		if name == "servers" || name == "timeout" {
@@ -103,7 +106,7 @@ func (o *openCode) entries(doc *jsonDoc) (servers, legacy map[string]protocol.MC
 		}
 		legacy[name] = decodeOpenCodeMCP(name, r)
 	}
-	return servers, legacy, nil
+	return servers, legacy, exact, nil
 }
 
 func decodeOpenCodeMCP(name string, r json.RawMessage) protocol.MCPEntry {
@@ -134,7 +137,7 @@ func (o *openCode) ListMCP() (map[string]protocol.MCPEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	servers, legacy, err := o.entries(doc)
+	servers, legacy, _, err := o.entries(doc)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -151,7 +154,7 @@ func (o *openCode) plan(entries []protocol.MCPEntry, owned []string) (*jsonDoc, 
 	if err != nil {
 		return nil, "", mcpPlan{}, err
 	}
-	servers, legacy, err := o.entries(doc)
+	servers, legacy, exact, err := o.entries(doc)
 	if err != nil {
 		return nil, "", mcpPlan{}, fmt.Errorf("%s: %w", path, err)
 	}
@@ -160,7 +163,10 @@ func (o *openCode) plan(entries []protocol.MCPEntry, owned []string) (*jsonDoc, 
 		_, isLegacy := legacy[n]
 		return ownedSet(n) || isLegacy // we never write the deprecated shape
 	}
-	return doc, path, planMCP(servers, entries, owned, foreign), nil
+	for n := range legacy {
+		delete(exact, n) // the deprecated copy would stay behind
+	}
+	return doc, path, planMCP(servers, entries, owned, foreign, exactIn(servers, exact)), nil
 }
 
 func (o *openCode) PlanMCP(entries []protocol.MCPEntry, owned []string) (MCPPlan, error) {

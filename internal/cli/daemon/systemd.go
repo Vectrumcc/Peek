@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
@@ -152,6 +153,27 @@ func (s *Systemd) Install(ctx context.Context, binPath string) error {
 	}
 	// A daemon that was already running keeps its old credentials until restarted.
 	_, err := s.Run(ctx, "systemctl", "--user", "restart", UnitName)
+	return err
+}
+
+// Lingering reports whether systemd keeps the user's services running
+// without a login session. When in doubt it says no.
+func (s *Systemd) Lingering(ctx context.Context) bool {
+	u, err := user.Current()
+	if err != nil {
+		return false
+	}
+	out, err := s.Run(ctx, "loginctl", "show-user", u.Username, "--property=Linger", "--value")
+	return err == nil && strings.TrimSpace(string(out)) == "yes"
+}
+
+// EnableLinger keeps the user's services running without a login session.
+func (s *Systemd) EnableLinger(ctx context.Context) error {
+	u, err := user.Current()
+	if err != nil {
+		return err
+	}
+	_, err = s.Run(ctx, "loginctl", "enable-linger", u.Username)
 	return err
 }
 
