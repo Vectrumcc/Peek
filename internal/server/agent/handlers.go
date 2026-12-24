@@ -172,7 +172,7 @@ func summarize(rep protocol.SyncReport) string {
 	counts := map[string]int{}
 	for _, res := range rep.Results {
 		switch res.Action {
-		case "installed", "updated", "removed", "conflict", "error":
+		case "installed", "updated", "adopted", "removed", "conflict", "error":
 			counts[res.Action]++
 		}
 	}
@@ -180,7 +180,7 @@ func summarize(rep protocol.SyncReport) string {
 		return ""
 	}
 	var parts []string
-	for _, a := range []string{"installed", "updated", "removed", "conflict", "error"} {
+	for _, a := range []string{"installed", "updated", "adopted", "removed", "conflict", "error"} {
 		if n := counts[a]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, a))
 		}

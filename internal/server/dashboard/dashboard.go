@@ -32,6 +32,7 @@ type RecentSync struct {
 	Name       string `json:"name"`
 	LastSyncAt int64  `json:"lastSyncAt"`
 	OK         bool   `json:"ok"`
+	Conflicts  int    `json:"conflicts"` // items the device skipped for the user's own version
 }
 
 type SyncError struct {
@@ -51,6 +52,8 @@ type Checklist struct {
 	MCP    bool `json:"mcp"`
 	Skill  bool `json:"skill"`
 	Device bool `json:"device"`
+	// Assigned: some device gets at least one item.
+	Assigned bool `json:"assigned"`
 }
 
 type Response struct {
@@ -97,7 +100,8 @@ func Build(ctx context.Context, d *deps.Deps, publicURL string) (*Response, erro
 			break
 		}
 		resp.RecentSyncs = append(resp.RecentSyncs, RecentSync{DeviceID: dev.ID, Name: dev.Name,
-			LastSyncAt: *dev.LastSyncAt, OK: dev.LastSyncOK != nil && *dev.LastSyncOK})
+			LastSyncAt: *dev.LastSyncAt, OK: dev.LastSyncOK != nil && *dev.LastSyncOK,
+			Conflicts: conflicts(dev.LastReport)})
 	}
 
 	usage, err := usage7d(ctx, d, time.Now())
@@ -106,6 +110,11 @@ func Build(ctx context.Context, d *deps.Deps, publicURL string) (*Response, erro
 	}
 	resp.Usage7d = usage
 	resp.Checklist = Checklist{MCP: resp.Counts.MCPs > 0, Skill: resp.Counts.Skills > 0, Device: resp.Counts.Devices > 0}
+	if err := d.DB.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices d JOIN assignments a ON a.effect='include'
+ AND ((a.scope_kind='device' AND a.scope_id=d.id) OR (a.scope_kind='profile' AND a.scope_id=d.profile_id))
+ WHERE d.revoked=0)`).Scan(&resp.Checklist.Assigned); err != nil {
+		return nil, err
+	}
 	return resp, nil
 }
 
@@ -128,6 +137,21 @@ func failureMessage(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// conflicts counts the conflicts of a sync report.
+func conflicts(raw json.RawMessage) int {
+	var rep protocol.SyncReport
+	if json.Unmarshal(raw, &rep) != nil {
+		return 0
+	}
+	n := 0
+	for _, r := range rep.Results {
+		if r.Action == "conflict" {
+			n++
+		}
+	}
+	return n
 }
 
 // usage7d returns the last 7 UTC days (oldest first), zero-filled.

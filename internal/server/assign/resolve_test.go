@@ -246,7 +246,7 @@ func TestProfileWriteNotifiesDevices(t *testing.T) {
 	default:
 	}
 	var n int
-	e.s.DB.SQL.QueryRow(`SELECT COUNT(*) FROM activity WHERE kind='device' AND message LIKE 'Assignment include%'`).Scan(&n)
+	e.s.DB.SQL.QueryRow(`SELECT COUNT(*) FROM activity WHERE kind='device' AND message LIKE 'turned on %'`).Scan(&n)
 	if n != 1 {
 		t.Fatalf("activity entries = %d", n)
 	}
@@ -418,5 +418,54 @@ func TestProfilesCRUD(t *testing.T) {
 	json.Unmarshal([]byte(mb), &m)
 	if code != 200 || len(m.Harnesses) != 3 || len(m.Rows) != 2 {
 		t.Errorf("profile matrix = %d %s", code, mb)
+	}
+}
+
+func TestTargets(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`INSERT INTO profiles(id,name,created_at) VALUES('p1','Work',1)`)
+	e.device("d1", "p1", "claude-code", "codex")
+	e.device("d2", "", "codex")
+	e.skill("s1")
+	put := func(path, harness, effect string) {
+		t.Helper()
+		if code, b := e.do("PUT", path, `{"harness":"`+harness+`","itemKind":"skill","itemId":"s1","effect":"`+effect+`"}`); code != 204 {
+			t.Fatalf("%d %s", code, b)
+		}
+	}
+	put("/api/profiles/p1/assignments", "codex", "include")
+	put("/api/devices/d1/assignments", "claude-code", "include")
+	put("/api/devices/d1/assignments", "codex", "exclude")
+
+	code, body := e.do("GET", "/api/assignments/skill/s1", "")
+	var ts []assign.Target
+	if err := json.Unmarshal([]byte(body), &ts); code != 200 || err != nil || len(ts) != 3 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if p := ts[0]; p.Scope != "profile" || p.Name != "Work" || len(p.Cells) != 3 || !p.Cells[protocol.Codex].Effective {
+		t.Errorf("profile %+v", p)
+	}
+	d1 := ts[1]
+	if c := d1.Cells[protocol.Codex]; d1.Profile != "Work" || c.Effective || !c.Inherited || c.Effect != "exclude" {
+		t.Errorf("d1 %+v", d1)
+	}
+	if c := d1.Cells[protocol.ClaudeCode]; !c.Effective || c.Inherited {
+		t.Errorf("d1 claude %+v", c)
+	}
+	if d2 := ts[2]; d2.ID != "d2" || d2.Profile != "" || len(d2.Cells) != 1 || d2.Cells[protocol.Codex].Effective {
+		t.Errorf("d2 %+v", d2)
+	}
+	if code, _ := e.do("GET", "/api/assignments/skill/nope", ""); code != 404 {
+		t.Errorf("unknown item: %d", code)
+	}
+	if code, _ := e.do("GET", "/api/assignments/bogus/s1", ""); code != 400 {
+		t.Errorf("unknown kind: %d", code)
+	}
+
+	// The activity log names the item instead of its ID.
+	var msg string
+	e.s.DB.SQL.QueryRow(`SELECT message FROM activity WHERE subject='d1' AND message LIKE 'turned on%'`).Scan(&msg)
+	if msg != "turned on skill name-s1 for Claude Code" {
+		t.Errorf("activity %q", msg)
 	}
 }

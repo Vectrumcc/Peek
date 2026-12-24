@@ -23,6 +23,8 @@ var (
 	ErrExists   = errors.New("skill name already exists")
 	ErrReadOnly = errors.New("git skills are read-only")
 	ErrNotGit   = errors.New("skill is not a git skill")
+	// ErrNoVersion: the skill never had a version with this hash.
+	ErrNoVersion = errors.New("version not found")
 )
 
 // InvalidError marks a client mistake (maps to HTTP 400).
@@ -291,6 +293,24 @@ func (s *Service) CurrentFiles(ctx context.Context, sk *Skill) (map[string]File,
 		return nil, err
 	}
 	return skillpack.Unpack(data)
+}
+
+// At returns sk as it was at a stored version: CurrentFiles and FileList of
+// the result read that version. An empty hash means the current one.
+func (s *Service) At(ctx context.Context, sk *Skill, hash string) (*Skill, error) {
+	if hash == "" || hash == sk.CurrentHash {
+		return sk, nil
+	}
+	var n int
+	if err := s.d.DB.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM skill_versions WHERE skill_id=? AND hash=?`, sk.ID, hash).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, ErrNoVersion
+	}
+	old := *sk
+	old.CurrentHash = hash
+	return &old, nil
 }
 
 // FileList returns the stored file list of the current version.

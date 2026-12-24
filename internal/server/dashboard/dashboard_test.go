@@ -166,3 +166,27 @@ func TestDashboardNoProvidersTable(t *testing.T) {
 		t.Fatalf("body %s", body)
 	}
 }
+
+func TestDashboardConflictsAndAssigned(t *testing.T) {
+	e := newEnv(t, "")
+	now := time.Now().UnixMilli()
+	e.exec(`INSERT INTO devices(id,name,token_hash,created_at,last_sync_at,last_sync_ok,last_report) VALUES('d1','box','h',?,?,1,?)`, now, now,
+		`{"ok":true,"results":[{"kind":"skill","name":"a","action":"conflict"},{"kind":"mcp","name":"b","action":"conflict"},{"kind":"mcp","name":"c","action":"unchanged"}]}`)
+	d := e.dashboard()
+	if len(d.RecentSyncs) != 1 || !d.RecentSyncs[0].OK || d.RecentSyncs[0].Conflicts != 2 {
+		t.Errorf("%+v", d.RecentSyncs)
+	}
+	if d.Checklist.Assigned {
+		t.Error("nothing is assigned yet")
+	}
+	// A profile no device uses does not count.
+	e.exec(`INSERT INTO profiles(id,name,created_at) VALUES('p1','Work',?)`, now)
+	e.exec(`INSERT INTO assignments(id,scope_kind,scope_id,harness,item_kind,item_id,effect) VALUES('a1','profile','p1','codex','aiproxy','','include')`)
+	if e.dashboard().Checklist.Assigned {
+		t.Error("unused profile counted")
+	}
+	e.exec(`UPDATE devices SET profile_id='p1' WHERE id='d1'`)
+	if !e.dashboard().Checklist.Assigned {
+		t.Error("assignment through the profile not seen")
+	}
+}

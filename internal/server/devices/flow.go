@@ -81,6 +81,9 @@ type Pending struct {
 	ExpiresAt int64    `json:"expiresAt"`
 	// RelinkDevice is set when approving reconnects an existing device.
 	RelinkDevice *Relink `json:"relinkDevice"`
+	// DeviceID is the device this code created or reconnected, "" until the
+	// CLI has picked up the approval.
+	DeviceID string `json:"deviceId"`
 }
 
 type Service struct {
@@ -173,10 +176,10 @@ func (s *Service) GetPending(ctx context.Context, userCode string) (*Pending, er
 	var hs string
 	var rid, rname sql.NullString
 	err := s.db.SQL.QueryRowContext(ctx,
-		`SELECT c.user_code, c.status, c.hostname, c.os, c.arch, c.harnesses, c.expires_at, d.id, d.name
+		`SELECT c.user_code, c.status, c.hostname, c.os, c.arch, c.harnesses, c.expires_at, COALESCE(c.device_id,''), d.id, d.name
 		 FROM device_codes c LEFT JOIN devices d ON d.id=c.relink_device_id AND d.revoked=0
 		 WHERE c.user_code=?`,
-		normalizeCode(userCode)).Scan(&p.UserCode, &p.Status, &p.Hostname, &p.OS, &p.Arch, &hs, &p.ExpiresAt, &rid, &rname)
+		normalizeCode(userCode)).Scan(&p.UserCode, &p.Status, &p.Hostname, &p.OS, &p.Arch, &hs, &p.ExpiresAt, &p.DeviceID, &rid, &rname)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

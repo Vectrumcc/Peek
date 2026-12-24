@@ -387,3 +387,45 @@ func TestRelinkRenameByApprover(t *testing.T) {
 		t.Fatalf("resp = %+v", second)
 	}
 }
+
+func TestPendingNamesTheConnectedDevice(t *testing.T) {
+	e := newEnv(t)
+	dc := e.requestCode()
+	deviceID := func() string {
+		t.Helper()
+		_, b := e.do("GET", "/api/device/pending/"+dc.UserCode, "", nil, true)
+		var p struct {
+			DeviceID string `json:"deviceId"`
+		}
+		if err := json.Unmarshal([]byte(b), &p); err != nil {
+			t.Fatalf("%v: %s", err, b)
+		}
+		return p.DeviceID
+	}
+	e.approve(dc.UserCode, "box")
+	if id := deviceID(); id != "" {
+		t.Fatalf("device %q before the CLI connected", id)
+	}
+	tok := e.poll(dc.DeviceCode)
+	if id := deviceID(); id == "" || id != tok.DeviceID {
+		t.Fatalf("got %q, want %q", id, tok.DeviceID)
+	}
+
+	// "Sync now" tells whether the device is there to hear it.
+	sync := func() string {
+		t.Helper()
+		resp, b := e.do("POST", "/api/devices/"+tok.DeviceID+"/sync", "", nil, true)
+		if resp.StatusCode != 202 {
+			t.Fatalf("%d %s", resp.StatusCode, b)
+		}
+		return strings.TrimSpace(b)
+	}
+	if b := sync(); b != `{"connected":false}` {
+		t.Errorf("offline: %s", b)
+	}
+	_, cancel := e.s.Events.Subscribe(tok.DeviceID)
+	defer cancel()
+	if b := sync(); b != `{"connected":true}` {
+		t.Errorf("connected: %s", b)
+	}
+}
